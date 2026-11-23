@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Scale } from "lucide-react";
+import { Check, Copy, Download, FileText, Scale } from "lucide-react";
 import { ClearButton, ErrorBanner, LoadingSkeleton, PrimaryButton, ToolShell } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
+import { copyText, downloadDocx, downloadText } from "@/lib/download";
 
 const MAX_CHARS = 30000;
 
@@ -48,6 +49,43 @@ export default function SimilarityCheckerPage() {
   const [result, setResult] = useState<SimilarityResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  /** The comparison result as plain text, for Copy / Download. */
+  const reportText = (r: SimilarityResponse, verdict: string): string => {
+    const lines = [
+      "Similarity Report",
+      `Similarity: ${r.similarity}% — ${verdict}`,
+      "",
+      r.overlapWords.length > 0
+        ? `Overlapping words (${r.overlapWords.length}): ${r.overlapWords.join(", ")}`
+        : "Overlapping words: none",
+      "",
+      `Stats: Words — original: ${r.stats.wordsA} · Words — rewritten: ${r.stats.wordsB} · Common words: ${r.stats.commonWords} · Unique — original: ${r.stats.uniqueA} · Unique — rewritten: ${r.stats.uniqueB}`,
+      "",
+      "Note: word-for-word overlap only — this is not a web plagiarism check.",
+    ];
+    return lines.join("\n");
+  };
+
+  const copyReport = async () => {
+    if (!result || !interp) return;
+    if (await copyText(reportText(result, interp.text))) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const downloadDocxReport = async () => {
+    if (!result || !interp || downloading) return;
+    setDownloading(true);
+    try {
+      await downloadDocx("Similarity-Report.docx", reportText(result, interp.text));
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const run = async () => {
     if (!textA.trim() || !textB.trim() || loading) return;
@@ -215,6 +253,31 @@ export default function SimilarityCheckerPage() {
                   <p className="mt-0.5 text-base font-bold text-slate-900">{s.value}</p>
                 </div>
               ))}
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-2">
+              <button
+                onClick={copyReport}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1c2b4a] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#16233d] active:scale-95"
+              >
+                {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? "Copied!" : "Copy report"}
+              </button>
+              <button
+                onClick={() => result && interp && downloadText("Similarity-Report.txt", reportText(result, interp.text))}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1c2b4a] ring-1 ring-slate-300 transition-colors hover:bg-slate-50 active:scale-95"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download .txt
+              </button>
+              <button
+                onClick={downloadDocxReport}
+                disabled={downloading}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1c2b4a] ring-1 ring-slate-300 transition-colors hover:bg-slate-50 active:scale-95 disabled:opacity-50"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {downloading ? "Preparing…" : "Download .docx"}
+              </button>
             </div>
           </motion.div>
         )}

@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, ScanSearch } from "lucide-react";
+import { AlertTriangle, Check, Copy, Download, FileText, ScanSearch } from "lucide-react";
 import { ClearButton, ErrorBanner, LoadingSkeleton, PrimaryButton, ToolShell } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
+import { copyText, downloadDocx, downloadText } from "@/lib/download";
 
 const MAX_CHARS = 30000;
 
@@ -50,6 +51,42 @@ export default function AiCheckerPage() {
   const [result, setResult] = useState<DetectResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  /** The check result as plain text, for Copy / Download. */
+  const reportText = (r: DetectResponse): string => {
+    const lines = [
+      "AI Check Report",
+      `Score: ${r.score}% — ${r.verdict}`,
+      "",
+      "Why this score?",
+      ...r.reasons.map((reason, i) => `${i + 1}. ${reason}`),
+      "",
+      `Stats: ${r.stats.words} words · ${r.stats.sentences} sentences · avg sentence ${r.stats.avgSentenceLength} words · ${r.stats.repeatedTrigrams} repeated phrases · ${r.stats.aiPhraseHits.length} AI phrases found`,
+      "",
+      "Note: This is an estimate from writing patterns, not a guarantee — no detector is 100% accurate. A high score does not prove text was written by AI, and a low score does not prove it was written by a human.",
+    ];
+    return lines.join("\n");
+  };
+
+  const copyReport = async () => {
+    if (!result) return;
+    if (await copyText(reportText(result))) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const downloadDocxReport = async () => {
+    if (!result || downloading) return;
+    setDownloading(true);
+    try {
+      await downloadDocx("AI-Check-Report.docx", reportText(result));
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const run = async () => {
     if (!text.trim() || loading) return;
@@ -209,6 +246,31 @@ export default function AiCheckerPage() {
                 written by AI, and a low score does not prove it was written by a
                 human. Always follow your school&apos;s rules about AI use.
               </p>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-2">
+              <button
+                onClick={copyReport}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1c2b4a] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#16233d] active:scale-95"
+              >
+                {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? "Copied!" : "Copy report"}
+              </button>
+              <button
+                onClick={() => result && downloadText("AI-Check-Report.txt", reportText(result))}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1c2b4a] ring-1 ring-slate-300 transition-colors hover:bg-slate-50 active:scale-95"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download .txt
+              </button>
+              <button
+                onClick={downloadDocxReport}
+                disabled={downloading}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1c2b4a] ring-1 ring-slate-300 transition-colors hover:bg-slate-50 active:scale-95 disabled:opacity-50"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {downloading ? "Preparing…" : "Download .docx"}
+              </button>
             </div>
           </motion.div>
         )}

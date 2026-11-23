@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Fingerprint, Sparkles } from "lucide-react";
+import { FileText, Fingerprint, Sparkles } from "lucide-react";
 import { ClearButton, ErrorBanner, LoadingSkeleton, PrimaryButton, ResultCard, ToolShell } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
+import { downloadDocx } from "@/lib/download";
 
 const MAX_CHARS = 30000;
 
@@ -23,6 +24,17 @@ export default function HumanizerPage() {
   const [result, setResult] = useState<{ result: string; provider?: string; words?: number } | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  const downloadDocxFile = async () => {
+    if (!result || downloading) return;
+    setDownloading(true);
+    try {
+      await downloadDocx("Humanized-Text.docx", result.result);
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const run = async () => {
     if (!text.trim() || loading) return;
@@ -113,14 +125,26 @@ export default function HumanizerPage() {
       {loading && <LoadingSkeleton />}
       {error && <ErrorBanner message={error} />}
       {result && (
-        <ResultCard
-          title="Humanized text"
-          text={result.result}
-          words={result.words}
-          provider={result.provider}
-          accent="emerald"
-          downloadName="Humanized-Text.txt"
-        />
+        <>
+          <ResultCard
+            title="Humanized text"
+            text={result.result}
+            words={result.words}
+            provider={result.provider}
+            accent="emerald"
+            downloadName="Humanized-Text.txt"
+          />
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              onClick={downloadDocxFile}
+              disabled={downloading}
+              className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-slate-200 transition-all hover:bg-slate-50 active:scale-95 disabled:opacity-50"
+            >
+              <FileText className="h-4 w-4" />
+              {downloading ? "Preparing…" : "Download .docx"}
+            </button>
+          </div>
+        </>
       )}
     </ToolShell>
   );
