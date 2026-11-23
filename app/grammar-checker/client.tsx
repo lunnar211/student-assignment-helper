@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { CheckCircle2, Wrench } from "lucide-react";
+import { CheckCircle2, FileText, Wrench } from "lucide-react";
 import { ClearButton, ErrorBanner, LoadingSkeleton, PrimaryButton, ResultCard, ToolShell } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
+import { downloadDocx } from "@/lib/download";
 
 const MAX_CHARS = 30000;
 
@@ -30,6 +31,17 @@ export default function GrammarCheckerPage() {
   const [result, setResult] = useState<GrammarResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  const downloadDocxFile = async () => {
+    if (!result || downloading) return;
+    setDownloading(true);
+    try {
+      await downloadDocx("Corrected-Text.docx", result.corrected);
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const run = async () => {
     if (!text.trim() || loading) return;
@@ -134,12 +146,25 @@ export default function GrammarCheckerPage() {
             </div>
 
             {result.corrected && result.corrected !== text && (
-              <ResultCard
-                title="Corrected text"
-                text={result.corrected}
-                provider={result.provider}
-                accent="emerald"
-              />
+              <>
+                <ResultCard
+                  title="Corrected text"
+                  text={result.corrected}
+                  provider={result.provider}
+                  accent="emerald"
+                  downloadName="Corrected-Text.txt"
+                />
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button
+                    onClick={downloadDocxFile}
+                    disabled={downloading}
+                    className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-slate-200 transition-all hover:bg-slate-50 active:scale-95 disabled:opacity-50"
+                  >
+                    <FileText className="h-4 w-4" />
+                    {downloading ? "Preparing…" : "Download .docx"}
+                  </button>
+                </div>
+              </>
             )}
 
             {result.matches.length > 0 && (
