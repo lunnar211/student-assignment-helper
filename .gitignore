@@ -1,5 +1,12 @@
 node_modules
 .next
+.env
 .env*.local
 *.log
 tsconfig.tsbuildinfo
+
+# secrets / signing (never commit)
+*.pem
+*.jks
+*.keystore
+google-services.json
