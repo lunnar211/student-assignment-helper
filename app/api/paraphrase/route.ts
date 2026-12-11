@@ -7,13 +7,17 @@ export const maxDuration = 60;
 
 export const MAX_PARAPHRASE_CHARS = 30000;
 
-type Tone = "standard" | "formal" | "simple" | "academic";
+type Tone = "standard" | "formal" | "simple" | "academic" | "shorten" | "expand";
 
 const TONE_GUIDANCE: Record<Tone, string> = {
   standard: "clear natural English",
   formal: "formal academic English",
   simple: "plain easy English a school student understands",
   academic: "a scholarly tone with precise vocabulary",
+  shorten:
+    "shorter, tighter English — cut filler words and repeat ideas, keep the same meaning and facts, and make the result clearly shorter than the original",
+  expand:
+    "longer, fuller English — add helpful detail, examples and explanation, keep the same meaning and facts, and make the result clearly longer than the original",
 };
 
 export async function POST(req: Request) {
@@ -26,7 +30,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const { text, tone = "standard" } = body as { text?: unknown; tone?: unknown };
+  const { text, tone: rawTone = "standard" } = body as { text?: unknown; tone?: unknown };
 
   if (typeof text !== "string" || text.trim().length < 10) {
     return NextResponse.json(
@@ -40,16 +44,35 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  if (tone !== "standard" && tone !== "formal" && tone !== "simple" && tone !== "academic") {
+  // The paraphraser page sends capitalised tones ("Standard"); accept any case.
+  const tone = typeof rawTone === "string" ? rawTone.toLowerCase() : rawTone;
+  if (
+    tone !== "standard" &&
+    tone !== "formal" &&
+    tone !== "simple" &&
+    tone !== "academic" &&
+    tone !== "shorten" &&
+    tone !== "expand"
+  ) {
     return NextResponse.json(
-      { error: 'Tone must be one of "standard", "formal", "simple", or "academic".' },
+      {
+        error:
+          'Tone must be one of "standard", "formal", "simple", "academic", "shorten", or "expand".',
+      },
       { status: 400 },
     );
   }
 
+  const lengthRule =
+    tone === "shorten"
+      ? "Make the result clearly shorter than the original. Do not add new facts."
+      : tone === "expand"
+        ? "Make the result clearly longer than the original by adding helpful detail and examples. Do not invent new facts."
+        : "Keep the same meaning, facts and approximately the same length. Do not shorten or summarize it.";
+
   const { text: result, provider, failedChunks, chunkCount } = await generateTextChunked(
     (chunk) =>
-      `Rewrite the following text in ${TONE_GUIDANCE[tone as Tone]}. Rebuild each sentence with different words and a different structure — do not keep sentences as they are. Keep the same meaning, facts and approximately the same length. Do not shorten or summarize it. Output only the rewritten text.\n\n${chunk}`,
+      `Rewrite the following text in ${TONE_GUIDANCE[tone as Tone]}. Rebuild each sentence with different words and a different structure — do not keep sentences as they are. ${lengthRule} Output only the rewritten text.\n\n${chunk}`,
     text,
     { maxTokens: 3000, concurrency: 2 },
   );

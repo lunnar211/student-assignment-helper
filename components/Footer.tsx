@@ -9,6 +9,8 @@ const TOOLS = [
   { href: "/ai-checker", label: "AI Checker" },
   { href: "/similarity-checker", label: "Similarity Checker" },
   { href: "/grammar-checker", label: "Grammar Checker" },
+  { href: "/summarizer", label: "Summarizer" },
+  { href: "/citation-generator", label: "Citation Generator" },
 ];
 
 const LEARN = [
@@ -42,8 +44,8 @@ export default function Footer() {
             </Link>
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-slate-500">
               Free AI writing tools for students. Paraphrase, humanize, write
-              your SOP, check grammar and AI content — no login, no signup,
-              no paywall.
+              your SOP, check grammar and AI content, summarize long text and
+              build correct citations — no login, no signup, no paywall.
             </p>
             <p className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />

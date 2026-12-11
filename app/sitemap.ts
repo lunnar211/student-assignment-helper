@@ -11,6 +11,8 @@ const ROUTES: { path: string; priority: number; changeFrequency: "weekly" | "mon
   { path: "/ai-checker", priority: 0.9, changeFrequency: "weekly" },
   { path: "/similarity-checker", priority: 0.9, changeFrequency: "weekly" },
   { path: "/grammar-checker", priority: 0.9, changeFrequency: "weekly" },
+  { path: "/summarizer", priority: 0.9, changeFrequency: "weekly" },
+  { path: "/citation-generator", priority: 0.9, changeFrequency: "weekly" },
   { path: "/guides", priority: 0.7, changeFrequency: "weekly" },
   { path: "/guides/how-to-write-an-sop", priority: 0.7, changeFrequency: "monthly" },
   { path: "/guides/how-to-paraphrase", priority: 0.7, changeFrequency: "monthly" },
@@ -25,7 +27,7 @@ const ROUTES: { path: string; priority: number; changeFrequency: "weekly" | "mon
 export default function sitemap(): MetadataRoute.Sitemap {
   return ROUTES.map((r) => ({
     url: `${BASE}${r.path}`,
-    lastModified: new Date("2026-11-18"),
+    lastModified: new Date("2026-12-11"),
     changeFrequency: r.changeFrequency,
     priority: r.priority,
   }));

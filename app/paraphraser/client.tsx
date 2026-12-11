@@ -8,8 +8,8 @@ import { downloadDocx } from "@/lib/download";
 
 const MAX_CHARS = 30000;
 
-type Tone = "Standard" | "Formal" | "Simple" | "Academic";
-const TONES: Tone[] = ["Standard", "Formal", "Simple", "Academic"];
+type Tone = "Standard" | "Formal" | "Simple" | "Academic" | "Shorten" | "Expand";
+const TONES: Tone[] = ["Standard", "Formal", "Simple", "Academic", "Shorten", "Expand"];
 
 const EXAMPLES = [
   {

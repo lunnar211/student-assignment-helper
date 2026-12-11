@@ -20,6 +20,8 @@ const TOOLS: NavLink[] = [
   { href: "/ai-checker", label: "AI Checker" },
   { href: "/similarity-checker", label: "Similarity" },
   { href: "/grammar-checker", label: "Grammar" },
+  { href: "/summarizer", label: "Summarizer", badge: "NEW" },
+  { href: "/citation-generator", label: "Citations", badge: "NEW" },
 ];
 
 const PAGES: NavLink[] = [
@@ -53,7 +55,7 @@ export default function Header() {
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-1 lg:flex" aria-label="Main">
+        <nav className="hidden items-center gap-1 xl:flex" aria-label="Main">
           {[...TOOLS, ...PAGES].map((l) => (
             <Link
               key={l.href}
@@ -81,7 +83,7 @@ export default function Header() {
         </nav>
 
         <button
-          className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-100 lg:hidden"
+          className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-100 xl:hidden"
           onClick={() => setOpen((v) => !v)}
           aria-label={open ? "Close menu" : "Open menu"}
           aria-expanded={open}
@@ -97,7 +99,7 @@ export default function Header() {
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
-            className="overflow-hidden border-t border-slate-200/70 bg-white lg:hidden"
+            className="overflow-hidden border-t border-slate-200/70 bg-white xl:hidden"
             aria-label="Mobile"
           >
             <div className="space-y-1 px-4 py-4">

@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 const FAQS = [
   {
     q: "Is it really free?",
-    a: "Yes. All seven tools are completely free to use — no credits, no trial that runs out, and no card details. There is no daily limit on how many times you use them, but each text you paste is capped at 30,000 characters.",
+    a: "Yes. All nine tools are completely free to use — no credits, no trial that runs out, and no card details. There is no daily limit on how many times you use them, but each text you paste is capped at 30,000 characters.",
   },
   {
     q: "Is my text stored anywhere?",

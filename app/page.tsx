@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
+  AlignLeft,
   ArrowRight,
+  BookMarked,
   BookOpen,
   Check,
   ChevronDown,
@@ -25,7 +27,7 @@ import Reveal from "@/components/Reveal";
 export const metadata: Metadata = {
   title: "Assignment Helper — Free AI Paraphraser, SOP Writer & Grammar Checker for Students",
   description:
-    "Free all-in-one writing help for students: AI paraphraser, humanizer, SOP writer, AI checker, similarity checker and grammar checker. No login, no signup, no paywall. Each text up to 30,000 characters.",
+    "Free all-in-one writing help for students: AI paraphraser, humanizer, SOP writer, AI checker, similarity checker, grammar checker, summarizer and citation generator. No login, no signup, no paywall. Each text up to 30,000 characters.",
 };
 
 const TOOLS = [
@@ -64,6 +66,18 @@ const TOOLS = [
     icon: Wrench,
     title: "Grammar Checker",
     description: "Catch grammar, spelling and punctuation mistakes and fix them in one click.",
+  },
+  {
+    href: "/summarizer",
+    icon: AlignLeft,
+    title: "Summarizer",
+    description: "Turn a long article, chapter or essay into a short, clear summary — short, medium or detailed.",
+  },
+  {
+    href: "/citation-generator",
+    icon: BookMarked,
+    title: "Citation Generator",
+    description: "Build a correct reference in APA, MLA or Chicago style in seconds — no login, nothing stored.",
   },
 ];
 
@@ -138,7 +152,7 @@ const GUIDES = [
 const FAQS = [
   {
     q: "Is it really free?",
-    a: "Yes. All seven tools are completely free to use — no credits, no trial that runs out, and no card details. There is no daily limit on how many times you use them, but each text you paste is capped at 30,000 characters.",
+    a: "Yes. All nine tools are completely free to use — no credits, no trial that runs out, and no card details. There is no daily limit on how many times you use them, but each text you paste is capped at 30,000 characters.",
   },
   {
     q: "Is my text stored anywhere?",
@@ -170,7 +184,7 @@ export default function Home() {
             </h1>
             <p className="mt-5 max-w-xl text-base leading-relaxed text-[#3c4a68] sm:text-lg">
               Paraphrase, humanize, write your SOP, check grammar and AI
-              content — seven free tools built for students, in one place.
+              content — nine free tools built for students, in one place.
               Each text up to 30,000 characters.
             </p>
           </Reveal>
@@ -221,12 +235,12 @@ export default function Home() {
         </Reveal>
       </section>
 
-      {/* ---------- Tool grid: six tools, two even rows ---------- */}
+      {/* ---------- Tool grid: eight tools ---------- */}
       <section id="tools" className="mx-auto max-w-7xl scroll-mt-20 px-4 py-14 sm:px-6 lg:px-8">
         <Reveal>
           <div>
             <h2 className="font-serif text-2xl font-bold tracking-tight text-[#1c2b4a] sm:text-3xl">
-              Six more tools, one place
+              Eight more tools, one place
             </h2>
             <p className="mt-3 max-w-xl text-[#3c4a68]">
               Everything you need to go from a rough draft to a submission-ready
@@ -398,7 +412,7 @@ export default function Home() {
             </Link>
             <p className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-[#3c4a68]">
               <span className="inline-flex items-center gap-1.5">
-                <Check className="h-4 w-4 text-[#b42318]" /> 7 tools
+                <Check className="h-4 w-4 text-[#b42318]" /> 9 tools
               </span>
               <span className="text-slate-400">·</span>
               <span className="inline-flex items-center gap-1.5">
