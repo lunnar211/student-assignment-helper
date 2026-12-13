@@ -1,6 +1,6 @@
 import { splitIntoChunks } from "./text";
 
-export type AIProvider = "groq" | "experiential" | "pollinations" | "fallback";
+export type AIProvider = "groq" | "pollinations" | "fallback";
 
 const FALLBACK_TEXT =
   "AI is temporarily unavailable right now. Please try again in a minute — your text was not changed.";
@@ -78,15 +78,6 @@ async function tryGroq(
 }
 
 
-async function tryExperiential(prompt:string,maxTokens:number,temperature:number):Promise<string|null>{
-  const key=(process.env.EXPLABS_API_KEY??"").trim(); if(!key)return null;
-  try{
-    const res=await fetch("https://api.experientiallabs.ai/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},body:JSON.stringify({model:(process.env.EXPLABS_MODEL??"").trim()||"experiential-medium",messages:[{role:"system",content:"You are a helpful writing assistant for students. Follow the user's instruction exactly and output only the requested text, no preamble."},{role:"user",content:prompt}],temperature,max_tokens:maxTokens}),signal:AbortSignal.timeout(30000)});
-    if(!res.ok)return null;
-    const data=await res.json() as {choices?:{message?:{content?:string}}[]};
-    return data.choices?.[0]?.message?.content?.trim()||null;
-  }catch{return null;}
-}
 
 async function tryPollinations(prompt: string, temperature: number): Promise<string | null> {
   // Pollinations' free (anonymous) tier currently exposes a single model family
@@ -131,7 +122,8 @@ async function tryPollinations(prompt: string, temperature: number): Promise<str
 
 /**
  * One AI call with retries across backends.
- * Order: Groq, then Experiential Labs (EXPLABS_API_KEY), then Pollinations
+ * Order: Groq, then Pollinations. Experiential Labs intentionally excluded
+ * for privacy (free plan stores content by default).
  * (up to 3 attempts with backoff and model/seed variation).
  */
 export async function generateText(
@@ -143,8 +135,6 @@ export async function generateText(
 
   const groq = await tryGroq(prompt, maxTokens, temperature);
   if (groq) return { text: groq, provider: "groq" };
-  const experiential = await tryExperiential(prompt, maxTokens, temperature);
-  if (experiential) return { text: experiential, provider: "experiential" };
 
   const pollinations = await tryPollinations(prompt, temperature);
   if (pollinations) return { text: pollinations, provider: "pollinations" };
@@ -218,8 +208,6 @@ export async function generateTextChunked(
   const failedChunks = results.filter((r) => !r.ok).length;
   const provider: AIProvider = results.some((r) => r.provider === "groq")
     ? "groq"
-    : results.some((r) => r.provider === "experiential")
-      ? "experiential"
     : "pollinations";
 
   if (failedChunks === chunks.length) {
