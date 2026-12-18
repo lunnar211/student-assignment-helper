@@ -70,7 +70,8 @@ export async function POST(req: Request) {
     });
   }
 
-  const provider = pass1.some((r) => r.provider === "groq") ? "groq" : "pollinations";
+  const provider =
+    pass1.find((r) => r.provider !== "fallback")?.provider ?? "fallback";
   let bestText = scrubCliches(pass1.map((r) => r.output).join("\n\n"));
   let bestScore = detectAI(bestText).score;
   let passes = 1;

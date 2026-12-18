@@ -1,6 +1,11 @@
 import { splitIntoChunks } from "./text";
 
-export type AIProvider = "groq" | "pollinations" | "fallback";
+export type AIProvider =
+  | "groq"
+  | "gemini"
+  | "openrouter"
+  | "pollinations"
+  | "fallback";
 
 const FALLBACK_TEXT =
   "AI is temporarily unavailable right now. Please try again in a minute — your text was not changed.";
@@ -79,6 +84,84 @@ async function tryGroq(
 
 
 
+const SYSTEM_PROMPT =
+  "You are a helpful writing assistant for students. Follow the user's instruction exactly and output only the requested text, no preamble.";
+
+/** Gemini free tier (GEMINI_API_KEY in Vercel). Mirrors TuneCraft's setup. */
+async function tryGemini(
+  prompt: string,
+  maxTokens: number,
+  temperature: number,
+): Promise<string | null> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return null;
+  const model = process.env.GEMINI_MODEL ?? "gemini-3.8-flash";
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature, maxOutputTokens: maxTokens },
+        }),
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    const text = data.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text ?? "")
+      .join("")
+      .trim();
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
+/** OpenRouter free router (OPENROUTER_API_KEY in Vercel). */
+async function tryOpenRouter(
+  prompt: string,
+  maxTokens: number,
+  temperature: number,
+): Promise<string | null> {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return null;
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+        "HTTP-Referer": "https://student-assignment-helper.vercel.app",
+        "X-Title": "Student Assignment Helper",
+      },
+      body: JSON.stringify({
+        model: "openrouter/free",
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: prompt },
+        ],
+        temperature,
+        max_tokens: maxTokens,
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+    };
+    return data.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 async function tryPollinations(prompt: string, temperature: number): Promise<string | null> {
   // Pollinations' free (anonymous) tier currently exposes a single model family
   // ("openai-fast", aliases "openai" / "gpt-oss"). We still vary the model
@@ -111,6 +194,11 @@ async function tryPollinations(prompt: string, temperature: number): Promise<str
       if (res.ok) {
         const text = parsePollinationsResponse(await res.text());
         if (text) return text;
+      } else if (res.status === 400 || res.status === 404) {
+        // Invalid model/alias upstream (seen 18 Dec 2026: anonymous tier
+        // maps to a model name its own API rejects). Seed variation cannot
+        // heal that — fail fast instead of burning ~17s of retries.
+        return null;
       }
     } catch {
       // Next attempt.
@@ -122,9 +210,9 @@ async function tryPollinations(prompt: string, temperature: number): Promise<str
 
 /**
  * One AI call with retries across backends.
- * Order: Groq, then Pollinations. Experiential Labs intentionally excluded
+ * Order: Groq, Gemini, OpenRouter (each only if its key is set in Vercel),
+ * then keyless Pollinations. Experiential Labs intentionally excluded
  * for privacy (free plan stores content by default).
- * (up to 3 attempts with backoff and model/seed variation).
  */
 export async function generateText(
   prompt: string,
@@ -135,6 +223,12 @@ export async function generateText(
 
   const groq = await tryGroq(prompt, maxTokens, temperature);
   if (groq) return { text: groq, provider: "groq" };
+
+  const gemini = await tryGemini(prompt, maxTokens, temperature);
+  if (gemini) return { text: gemini, provider: "gemini" };
+
+  const openrouter = await tryOpenRouter(prompt, maxTokens, temperature);
+  if (openrouter) return { text: openrouter, provider: "openrouter" };
 
   const pollinations = await tryPollinations(prompt, temperature);
   if (pollinations) return { text: pollinations, provider: "pollinations" };
@@ -206,9 +300,8 @@ export async function generateTextChunked(
   const chunks = splitIntoChunks(text, opts.maxWords ?? 700);
   const results = await processChunks(chunks, buildPrompt, opts);
   const failedChunks = results.filter((r) => !r.ok).length;
-  const provider: AIProvider = results.some((r) => r.provider === "groq")
-    ? "groq"
-    : "pollinations";
+  const provider: AIProvider =
+    results.find((r) => r.provider !== "fallback")?.provider ?? "fallback";
 
   if (failedChunks === chunks.length) {
     return { text: FALLBACK_TEXT, provider: "fallback", failedChunks, chunkCount: chunks.length };
