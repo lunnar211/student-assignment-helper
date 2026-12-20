@@ -56,6 +56,13 @@ export default function PrivacyPage() {
                 reason (for example, to keep the site secure), it will not be used
                 to identify you or build a profile.
               </p>
+              <p className="mt-2">
+                We may enable privacy-safe page-view counting (PostHog):
+                it records only which page was viewed — no cookies, no
+                session recording, no tracking across the web, and never
+                the text you paste into any tool. It respects your
+                browser&apos;s Do Not Track signal.
+              </p>
             </section>
 
             <section>
