@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
-import { generateText, processChunks } from "@/lib/ai";
+import { AI_UNAVAILABLE_TEXT, processChunks } from "@/lib/ai";
 import { detectAI, scrubCliches, splitIntoChunks, wordCount } from "@/lib/text";
 
 export const maxDuration = 60;
@@ -21,9 +21,6 @@ const HUMANIZE_PROMPT_V3 = `Rewrite this in the simplest plain English. Very sho
 
 Text:
 `;
-
-const FALLBACK_TEXT =
-  "AI is temporarily unavailable right now. Please try again in a minute — your text was not changed.";
 
 export async function POST(req: Request) {
   const limited = rateLimit(req, AI_RATE_LIMIT.limit, AI_RATE_LIMIT.windowMs);
@@ -61,14 +58,16 @@ export async function POST(req: Request) {
   });
 
   if (pass1.every((r) => !r.ok)) {
+    // Error, not a result card — the page must not present the
+    // unavailable message as humanized text.
     return NextResponse.json({
-      result: FALLBACK_TEXT,
+      error: AI_UNAVAILABLE_TEXT,
       provider: "fallback",
-      words: wordCount(FALLBACK_TEXT),
       aiScore: null,
       passes: 0,
     });
   }
+  const failedSections = pass1.filter((r) => !r.ok).length;
 
   const provider =
     pass1.find((r) => r.provider !== "fallback")?.provider ?? "fallback";
@@ -116,5 +115,9 @@ export async function POST(req: Request) {
     aiScore: bestScore,
     passes,
     bestScore,
+    warning:
+      failedSections > 0
+        ? `Part of your text (${failedSections} of ${pass1.length} sections) could not be rewritten, so that part is shown in your original words. Please check it before submitting.`
+        : undefined,
   });
 }

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node scripts/test-backend-stack.mjs"
+    "test": "node scripts/test-backend-stack.mjs && node scripts/test-ai-fallback.mjs"
   },
   "dependencies": {
     "docx": "^9.15.4",

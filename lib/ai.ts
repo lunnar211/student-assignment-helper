@@ -7,8 +7,9 @@ export type AIProvider =
   | "pollinations"
   | "fallback";
 
-const FALLBACK_TEXT =
+export const AI_UNAVAILABLE_TEXT =
   "AI is temporarily unavailable right now. Please try again in a minute — your text was not changed.";
+const FALLBACK_TEXT = AI_UNAVAILABLE_TEXT;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

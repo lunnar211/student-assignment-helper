@@ -27,7 +27,7 @@ const ROUTES: { path: string; priority: number; changeFrequency: "weekly" | "mon
 export default function sitemap(): MetadataRoute.Sitemap {
   return ROUTES.map((r) => ({
     url: `${BASE}${r.path}`,
-    lastModified: new Date("2026-12-11"),
+    lastModified: new Date("2026-12-21"),
     changeFrequency: r.changeFrequency,
     priority: r.priority,
   }));

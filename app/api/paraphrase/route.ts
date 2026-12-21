@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
-import { generateTextChunked } from "@/lib/ai";
+import { AI_UNAVAILABLE_TEXT, generateTextChunked } from "@/lib/ai";
 import { wordCount } from "@/lib/text";
 
 export const maxDuration = 60;
@@ -77,5 +77,14 @@ export async function POST(req: Request) {
     { maxTokens: 3000, concurrency: 2 },
   );
 
-  return NextResponse.json({ result, provider, words: wordCount(result), failedChunks, chunkCount });
+  // Total AI failure must reach the page as an error, never as a
+  // "result" card containing the unavailable message.
+  if (provider === "fallback") {
+    return NextResponse.json({ error: AI_UNAVAILABLE_TEXT, provider, failedChunks, chunkCount });
+  }
+  const warning =
+    failedChunks > 0
+      ? `Part of your text (${failedChunks} of ${chunkCount} sections) could not be rewritten, so that part is shown in your original words. Please check it before submitting.`
+      : undefined;
+  return NextResponse.json({ result, provider, words: wordCount(result), failedChunks, chunkCount, warning });
 }

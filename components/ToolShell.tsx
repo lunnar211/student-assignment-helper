@@ -284,6 +284,20 @@ export function ErrorBanner({ message }: { message: string }) {
   );
 }
 
+export function WarningBanner({ message }: { message: string }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="mt-5 rounded-lg border border-amber-300 bg-amber-50 px-5 py-4 text-sm leading-relaxed text-amber-900"
+      role="status"
+      aria-live="polite"
+    >
+      {message}
+    </motion.div>
+  );
+}
+
 export function PrimaryButton({
   children,
   onClick,

@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { FileText, RefreshCw, Sparkles } from "lucide-react";
-import { ClearButton, ErrorBanner, LoadingSkeleton, PrimaryButton, ResultCard, ToolShell } from "@/components/ToolShell";
+import { ClearButton, ErrorBanner, LoadingSkeleton, PrimaryButton, ResultCard, ToolShell, WarningBanner } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
+import ResultCompare from "@/components/ResultCompare";
 import { downloadDocx } from "@/lib/download";
 
 const MAX_CHARS = 30000;
@@ -25,7 +26,7 @@ const EXAMPLES = [
 export default function ParaphraserPage() {
   const [text, setText] = useState("");
   const [tone, setTone] = useState<Tone>("Standard");
-  const [result, setResult] = useState<{ result: string; provider?: string; words?: number } | null>(null);
+  const [result, setResult] = useState<{ result: string; provider?: string; words?: number; warning?: string } | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -157,6 +158,8 @@ export default function ParaphraserPage() {
             provider={result.provider}
             downloadName="Paraphrased-Text.txt"
           />
+          {result.warning && <WarningBanner message={result.warning} />}
+          <ResultCompare original={text} result={result.result} mode="rewrite" />
           <div className="mt-4 flex flex-wrap gap-3">
             <button
               onClick={downloadDocxFile}
