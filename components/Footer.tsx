@@ -79,7 +79,7 @@ export default function Footer() {
         </div>
 
         <div className="mt-12 flex flex-col items-center justify-between gap-3 border-t border-slate-200 pt-6 text-sm text-slate-500 sm:flex-row">
-          <p>© 2026 Assignment Helper. All rights reserved.</p>
+          <p>© 2026 Assignment Helper. Created and owned by Dipesh Karki from Nepal. All rights reserved.</p>
           <p className="flex items-center gap-1">
             Made with <Heart className="h-4 w-4 fill-rose-400 text-rose-400" /> for students everywhere
           </p>

@@ -28,10 +28,14 @@ export const metadata: Metadata = {
     "statement of purpose", "ai checker", "ai detector", "grammar checker",
     "similarity checker", "humanize ai text", "free writing tools for students",
   ],
-  authors: [{ name: "Assignment Helper" }],
+  authors: [{ name: "Dipesh Karki", url: "https://github.com/lunnar211" }],
+  creator: "Dipesh Karki",
+  publisher: "Dipesh Karki",
+  alternates: { canonical: "/" },
   robots: { index: true, follow: true },
   openGraph: {
     type: "website",
+    url: "/",
     siteName: "Assignment Helper",
     title: "Assignment Helper — Free AI Writing Tools for Students",
     description:
@@ -47,6 +51,39 @@ export const metadata: Metadata = {
   },
 };
 
+const OWNER = {
+  "@type": "Person",
+  name: "Dipesh Karki",
+  url: "https://github.com/lunnar211",
+  sameAs: ["https://github.com/lunnar211"],
+};
+const siteJsonLd = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      name: "Assignment Helper",
+      url: "https://student-assignment-helper.vercel.app",
+      description: "Free all-in-one writing help for students: AI paraphraser, humanizer, SOP writer, AI checker, similarity checker and grammar checker.",
+      author: OWNER,
+      creator: OWNER,
+      publisher: OWNER,
+    },
+    {
+      "@type": "WebApplication",
+      name: "Assignment Helper",
+      url: "https://student-assignment-helper.vercel.app",
+      description: "Free all-in-one writing help for students: AI paraphraser, humanizer, SOP writer, AI checker, similarity checker and grammar checker.",
+      applicationCategory: "EducationalApplication",
+      operatingSystem: "Web",
+      author: OWNER,
+      creator: OWNER,
+      publisher: OWNER,
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    },
+  ],
+};
+
 export const viewport = {
   themeColor: "#1c2b4a",
 };
@@ -58,6 +95,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[#fbf6e9] text-[#1c2b4a]">
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(siteJsonLd) }} />
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[60] focus:rounded-md focus:bg-[#1c2b4a] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
