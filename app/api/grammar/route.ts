@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
 import { sentences } from "@/lib/text";
+import { enhanceGrammarMatches } from "@/lib/grammar-rules";
 
 export const maxDuration = 60;
 
@@ -157,10 +158,15 @@ export async function POST(req: Request) {
     });
   }
 
+  // Local safety net: fix provider suggestions that are wrong for
+  // irregular past tenses ("runned" -> "runner") and catch he/she/it
+  // agreement the provider missed ("he go" -> "he goes").
+  const finalMatches = enhanceGrammarMatches(text, allMatches);
+
   // Apply every match's first replacement from the end backwards so the
   // earlier offsets stay valid.
   let corrected = text;
-  const sorted = [...allMatches].sort((a, b) => b.offset - a.offset);
+  const sorted = [...finalMatches].sort((a, b) => b.offset - a.offset);
   for (const m of sorted) {
     const replacement = m.replacements[0];
     if (!replacement) continue;
@@ -170,7 +176,7 @@ export async function POST(req: Request) {
   }
 
   return NextResponse.json({
-    matches: allMatches,
+    matches: finalMatches,
     corrected,
     provider: "languagetool",
   });

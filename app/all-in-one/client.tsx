@@ -60,7 +60,7 @@ interface GrammarMatch {
   shortMessage?: string;
   offset: number;
   length: number;
-  replacements?: { value: string }[];
+  replacements?: string[];
   ruleId?: string;
   ruleDescription?: string;
 }
@@ -140,7 +140,7 @@ function fixesFromMatches(
 ): AppliedFix[] {
   const fixes: AppliedFix[] = [];
   for (const m of matches) {
-    const replacement = m.replacements?.[0]?.value;
+    const replacement = m.replacements?.[0];
     if (!replacement) continue;
     if (m.offset < 0 || m.offset + m.length > base.length) continue;
     fixes.push({

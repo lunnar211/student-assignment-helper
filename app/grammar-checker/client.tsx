@@ -14,7 +14,7 @@ interface GrammarMatch {
   shortMessage?: string;
   offset: number;
   length: number;
-  replacements?: { value: string }[];
+  replacements?: string[];
   ruleId?: string;
   ruleDescription?: string;
 }
@@ -182,7 +182,7 @@ export default function GrammarCheckerPage() {
                 </div>
                 <ul className="mt-5 space-y-3">
                   {result.matches.map((m, i) => {
-                    const suggestion = m.replacements?.[0]?.value;
+                    const suggestion = m.replacements?.[0];
                     const problem = text.slice(m.offset, m.offset + m.length);
                     return (
                       <li key={`${m.ruleId ?? "rule"}-${i}`} className="card p-4 sm:p-5">
