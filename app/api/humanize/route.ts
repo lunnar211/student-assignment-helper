@@ -23,7 +23,13 @@ function validChunk(out:string,input:string){
   const lo=wordCount(input)<=180?0.65:0.80, hi=wordCount(input)<=180?1.50:1.30; if(r<lo||r>hi)return false;
   const nums=input.match(/\d+(?:\.\d+)?%?/g)||[]; if(nums.some(n=>!out.includes(n)))return false;
   const cites=input.match(/\([^)]*\d{4}[^)]*\)/g)||[]; if(cites.some(c=>!out.includes(c)))return false;
-  if(/found this|desk last night|break from the books/i.test(out))return false;
+  if(/found this|desk last night|break from the books|CITATION\d|late nights and early mornings|lecturers actually care/i.test(out))return false;
+  // Fidelity: must share real content words with input (rejects unrelated
+  // hallucinated candidates from flaky free providers).
+  const stop=new Set("the a an and or but of to in is are was were it its this that with for on as at by from i my me we our you your he she they them his her their be been being have has had do does did will would can could should may might must not no yes so if then than too very just".split(" "));
+  const inWords=new Set(input.toLowerCase().replace(/[^a-z\s]/g," ").split(/\s+/).filter(w=>w.length>2&&!stop.has(w)));
+  const outWords=new Set(out.toLowerCase().replace(/[^a-z\s]/g," ").split(/\s+/).filter(Boolean));
+  if(inWords.size>=8){const shared=[...inWords].filter(w=>outWords.has(w)).length; if(shared/inWords.size<0.25)return false;}
   return true;
 }
 async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",bestOf=1):Promise<{text:string;provider:string;ok:boolean;failed:number}>{
@@ -44,7 +50,7 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
     const cleaned=repairDegenerate(humanRhythm(scrubCliches(text)));
     if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true,failed:0};
     const tot=scoreCandidate(cleaned,chunk).total;
-    if(cleaned.trim()&&(!bestInvalid||tot<bestInvalid.total))bestInvalid={text:cleaned,provider,total:tot};
+    if(cleaned.trim()&&similarity(chunk,cleaned).similarity>=25&&!/CITATION\d/i.test(cleaned)&&(!bestInvalid||tot<bestInvalid.total))bestInvalid={text:cleaned,provider,total:tot};
   }
   // Failed section: retry in smaller chunks instead of keeping original.
   if(words>110){
