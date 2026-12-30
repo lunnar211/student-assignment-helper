@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
 import { AI_UNAVAILABLE_TEXT, generateTextChunked } from "@/lib/ai";
-import { wordCount } from "@/lib/text";
+import { aggressiveRhythm, repairDegenerate, scrubCliches, wordCount } from "@/lib/text";
 
 export const maxDuration = 60;
 
@@ -74,16 +74,27 @@ export async function POST(req: Request) {
         ? "Make the result clearly longer than the original by adding helpful detail and examples. Do not invent new facts."
         : "Keep the same meaning, facts and approximately the same length. Do not shorten or summarize it.";
 
-  const { text: result, provider, failedChunks, chunkCount } = await generateTextChunked(
-    (chunk) =>
-      `Rewrite the following text in ${TONE_GUIDANCE[tone as Tone]}. Rebuild each sentence with different words and a different structure — do not keep sentences as they are. ${lengthRule} Keep approximately the same word count (±10%), do not summarize or cut points. Output only the rewritten text.\n\n${chunk}`,
-    text,
-    { maxTokens: 1600, concurrency: 2, maxWords: 450 },
-  );
-
-  // Total AI failure must reach the page as an error, never as a
-  // "result" card containing the unavailable message.
+  // Retry up to 3 rounds (rotating providers) — free tiers rate-limit in
+  // bursts and a single fallback used to fail the whole All-in-One step.
+  let result = "", provider = "fallback", failedChunks = 0, chunkCount = 1;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await generateTextChunked(
+      (chunk) =>
+        `Rewrite the following text in ${TONE_GUIDANCE[tone as Tone]}. Rebuild each sentence with different words and a different structure — do not keep sentences as they are. ${lengthRule} Keep approximately the same word count (±10%), do not summarize or cut points. Output only the rewritten text.\n\n${chunk}`,
+      text,
+      { maxTokens: 1600, concurrency: 2, maxWords: 450, rotate: attempt * 2 },
+    );
+    result = repairDegenerate(r.text); provider = r.provider; failedChunks = r.failedChunks; chunkCount = r.chunkCount;
+    if (provider !== "fallback" && failedChunks === 0) break;
+    if (attempt < 2) await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
+  }
   if (provider === "fallback") {
+    // Last resort: deterministic local rewrite so the pipeline never dies
+    // on a rate-limit. Honestly labelled, never the unavailable message.
+    const local = aggressiveRhythm(scrubCliches(text));
+    if (local && local !== text.trim()) {
+      return NextResponse.json({ result: local, provider: "local-rhythm", words: wordCount(local), failedChunks: 0, chunkCount, warning: "AI providers were busy, so a local rewrite was used. Check it before submitting." });
+    }
     return NextResponse.json({ error: AI_UNAVAILABLE_TEXT, provider, failedChunks, chunkCount });
   }
   const warning =

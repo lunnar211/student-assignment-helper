@@ -338,9 +338,48 @@ export function scrubCliches(text: string): string {
 export function repairDegenerate(text: string): string {
   return text
     .replace(/\b(\w+)(\s+\1\b)+/gi, "$1")
+    // Dangling conjunctions left by sentence splitting / model output:
+    // "...success and. Next" / "...success and; grammar" -> "...success. Next"
+    .replace(/\s*,?\s*\b(and|but|or|so|yet)\s*([.!?;])/gi, "$2")
+    .replace(/\b(and|but|or)\s*,\s*([.!?;])/gi, "$2")
+    .replace(/([.!?])\s*(and|but|or)\s*([.!?;])/gi, "$1")
+    .replace(/;\s*;/g, ";")
     .replace(/([.!?])([A-Z])/g, "$1 $2")
     .replace(/\s+([,.!?;:])/g, "$1")
-    .replace(/([,.!?;:])(\S)/g, "$1 $2");
+    .replace(/([,.!?;:])(\S)/g, "$1 $2")
+    .replace(/\btodays\b/gi, "today's")
+    .replace(/\beveryones\b/gi, "everyone's")
+    .replace(/\btheir are\b/gi, "there are")
+    .replace(/\bthere future\b/gi, "their future")
+    .replace(/\bit help\b/gi, "it helps");
+}
+/** Aggressive deterministic polish: split long sentences, contractions,
+ *  plain words. Used when detector score still fails after AI passes. */
+export function aggressiveRhythm(text: string): string {
+  let out = humanRhythm(text);
+  out = out.split(/\n\s*\n/).map(p => sentences(p).flatMap(s => {
+    let parts = [s];
+    for (let guard = 0; guard < 3; guard++) {
+      parts = parts.flatMap(part => {
+        const w = part.split(/\s+/);
+        if (w.length <= 13) return [part];
+        let cut = -1;
+        for (let i = 5; i < w.length - 4; i++) {
+          if (/[,;:]$/.test(w[i]) || /^(and|but|because|which|while)$/i.test(w[i])) { cut = i; break; }
+        }
+        if (cut < 5) return [part];
+        const isConj = /^(and|but|because|which|while)$/i.test(w[cut]);
+        const a = w.slice(0, isConj ? cut : cut + 1).join(" ").replace(/[,;:]$/, "") + ".";
+        let b = w.slice(isConj ? cut + 1 : cut + 1).join(" ");
+        if (/^(because|which|while)$/i.test(w[cut])) b = `${w[cut]} ${b}`;
+        b = b.charAt(0).toUpperCase() + b.slice(1);
+        if (!/[.!?]$/.test(b)) b += ".";
+        return [a, b];
+      });
+    }
+    return parts;
+  }).join(" ")).join("\n\n");
+  return repairDegenerate(out);
 }
 export function humanRhythm(text: string): string {
   const cites: string[] = [];
@@ -390,7 +429,8 @@ export function humanRhythm(text: string): string {
       const mid=Math.floor(w.length/2);
       let cut=-1; for(let i=mid-6;i<Math.min(w.length-5,mid+8);i++){ if(/,$/.test(w[i])||w[i]==="and"||w[i]==="but"){cut=i;break;} }
       if(cut<5) return [s];
-      const a=w.slice(0,cut+1).join(" ").replace(/,$/,"")+".";
+      const isConj=/^(and|but)$/i.test(w[cut]);
+      const a=w.slice(0,isConj?cut:cut+1).join(" ").replace(/,$/,"")+".";
       let b=w.slice(cut+1).join(" ").replace(/^(and|but)\s+/i,"");
       b=b.charAt(0).toUpperCase()+b.slice(1); if(!/[.!?]$/.test(b)) b+=".";
       return [a,b];

@@ -30,7 +30,7 @@ import {
 } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
 import type { DetectResult, SimilarityResult } from "@/lib/text";
-import { wordCount, sentences, humanRhythm } from "@/lib/text";
+import { wordCount, sentences, humanRhythm, aggressiveRhythm, repairDegenerate } from "@/lib/text";
 import { PROMPT_LIBRARY, PROMPT_CATEGORIES, searchPrompts } from "@/lib/prompts";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
@@ -137,10 +137,13 @@ async function postAiWithRetry(
   url: string,
   body: unknown,
 ): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  const first = await postJson(url, body);
-  if (first.ok && first.data.provider !== "fallback") return first;
-  await new Promise((r) => setTimeout(r, 10000));
-  return postJson(url, body);
+  let last = await postJson(url, body);
+  for (let attempt = 1; attempt < 3; attempt++) {
+    if (last.ok && last.data.provider !== "fallback") return last;
+    await new Promise((r) => setTimeout(r, 4000 * attempt));
+    last = await postJson(url, body);
+  }
+  return last;
 }
 
 
@@ -431,6 +434,7 @@ export default function AllInOnePage() {
         updateStep(4, "failed", "couldn't run this step — showing the text without the final grammar pass");
       }
 
+      finalText = repairDegenerate(finalText);
       // Step 6 in parallel: similarity (final vs original) + AI re-check on the final text.
       updateStep(5, "running");
       const [simRes, detectFinal] = await Promise.allSettled([
@@ -464,6 +468,13 @@ export default function AllInOnePage() {
 
       verdict = evaluateLoop(finalText, similarity?.similarity ?? null, formatInfo);
       loopHistory.push(`Round ${loop}: avg ${verdict.ensemble.avgAi}% AI · worst ${verdict.ensemble.worstAi}% · similarity ${similarity?.similarity ?? "?"}% · format ${verdict.format.ok ? "preserved ✓" : "mismatch ✗"} — ${verdict.pass ? "PASS ✓" : "not pass: " + verdict.reasons.join("; ")}`);
+      if (!verdict.pass) {
+        const polished = aggressiveRhythm(finalText);
+        if (polished && polished !== finalText) {
+          const pv = evaluateLoop(polished, similarity?.similarity ?? null, formatInfo);
+          if (loopScore(pv) < loopScore(verdict)) { finalText = polished; verdict = pv; loopHistory.push(`Round ${loop} local polish: avg ${pv.ensemble.avgAi}% AI · worst ${pv.ensemble.worstAi}% — ${pv.pass ? "PASS ✓" : "not pass: " + pv.reasons.join("; ")}`); }
+        }
+      }
       if (!best || loopScore(verdict) < loopScore(best.verdict)) best = { finalText, paraphrased, humanized, fixes, aiAfter, similarity, verdict };
       updateStep(5, verdict.pass ? "done" : "failed", loopHistory[loopHistory.length - 1]);
       if (verdict.pass || loop === maxLoops) break;

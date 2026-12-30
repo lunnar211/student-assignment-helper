@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
 import { AI_UNAVAILABLE_TEXT, generateText, pingProviders, providerStatus } from "@/lib/ai";
-import { humanRhythm, scrubCliches, similarity, splitIntoChunks, wordCount } from "@/lib/text";
+import { aggressiveRhythm, humanRhythm, repairDegenerate, scrubCliches, similarity, splitIntoChunks, wordCount } from "@/lib/text";
 import { ensembleDetect } from "@/lib/detectors";
 export const maxDuration = 60;
 export const MAX_HUMANIZE_CHARS = 30000;
@@ -40,7 +40,7 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
     const {text,provider}=await generateText(prompt,{maxTokens:Math.min(1500,Math.max(500,Math.ceil(words*1.9)+250)),temperature:0.88+attempt*0.05,rotate:seed+attempt});
     if(provider==="fallback")continue;
-    const cleaned=humanRhythm(scrubCliches(text));
+    const cleaned=repairDegenerate(humanRhythm(scrubCliches(text)));
     if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true,failed:0};
   }
   // Failed section: retry in smaller chunks instead of keeping original.
@@ -125,6 +125,14 @@ export async function POST(req:Request){
  if(proseIdx.length>0&&failedSections>=proseIdx.length){
    return NextResponse.json({error: AI_UNAVAILABLE_TEXT,provider:"fallback",aiScore:null,passes:0,failedSections,chunkCount:proseIdx.length,ensembleBefore:before,providers:providerStatus()});
  }
+ // Deterministic polish variants: keep whichever scores best (fixes
+ // dangling conjunctions + long even sentences AI passes leave behind).
+ for (const variant of [repairDegenerate(best), aggressiveRhythm(best), aggressiveRhythm(aggressiveRhythm(best))]) {
+   if (!variant || variant === best) continue;
+   const sc = scoreCandidate(variant, original);
+   if (sc.total < bestScore.total) { best = variant; bestScore = sc; history.push(`local polish: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}%`); }
+ }
+ best = repairDegenerate(best); bestScore = scoreCandidate(best, original);
  const provider=[...providersUsed][0]??"fallback";
  const warning=failedSections > 0?`${failedSections} of ${proseIdx.length} sections could not be humanized and are shown in your original words — please check those parts.` : undefined;
  return NextResponse.json({result:best,level,targetAvg,provider,words:wordCount(best),aiScore:bestScore.e.avgAi,ensemble:bestScore.e,ensembleBefore:before,similarity:bestScore.sim,passes,history,chunkCount:proseIdx.length,failedSections,warning,providers:providerStatus(),note:"Local estimate only — ZeroGPT/GPTZero/Turnitin can still flag it. No bypass guarantee."});
