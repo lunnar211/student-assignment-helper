@@ -15,7 +15,7 @@ const RULES = `Hard rules:
 - Never: moreover, furthermore, additionally, in conclusion, delve, crucial, pivotal, leverage, utilize, it is important to note.
 - Only rewritten text. Keep paragraph breaks. Keep headings exactly as they are.`;
 const PROMPTS=[(t:string)=>`Rewrite as a real student writing reflectively, ${t}. Rebuild every sentence from scratch, change order inside paragraphs where meaning allows.\n${RULES}\n\nText:\n`,(t:string)=>`Rewrite like explaining to a classmate, ${t}, fluent natural English. Short punchy lines, then a longer joined one. Vary rhythm a lot.\n${RULES}\n\nText:\n`,(t:string)=>`Rewrite in plain simple English a school student would write, ${t}. Everyday words, contractions, personal voice, uneven lengths.\n${RULES}\n\nText:\n`];
-function scoreCandidate(text:string,original:string){const e=ensembleDetect(text);const sim=similarity(original,text).similarity;const r=wordCount(text)/Math.max(1,wordCount(original));const lp=r<0.85||r>1.15?35:r<0.92||r>1.08?12:0;return{e,sim,total:e.avgAi+e.worstAi*0.5+Math.max(0,sim-55)*0.4+lp};}
+function scoreCandidate(text:string,original:string){const e=ensembleDetect(text);const sim=similarity(original,text).similarity;const r=wordCount(text)/Math.max(1,wordCount(original));const lp=r<0.85||r>1.15?35:r<0.92||r>1.08?12:0;return{e,sim,total:e.avgAi+e.worstAi*0.5+Math.max(0,sim-55)*0.15+lp};}
 /** Headings / title lines / table rows are structure, not prose — keep verbatim. */
 function isStructureLine(p:string){const t=p.trim();return /^#{1,6}\s/.test(t)||/^\*\*[^*]+\*\*$/.test(t)||/^\|/.test(t)||(wordCount(t)<=10&&!/[.!?]$/.test(t)&&!t.includes(". "));}
 function validChunk(out:string,input:string){
