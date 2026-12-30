@@ -316,6 +316,16 @@ const CLICHE_REPLACEMENTS: [RegExp, string][] = [
   [/\bembark on\b/gi, "start"],
   [/\bnavigate the complexities of\b/gi, "deal with"],
   [/\bin the realm of\b/gi, "in"],
+  // Humanizer-dialect filler (ZeroGPT flagged this style 100% AI):
+  [/\bhonestly,?\s+/gi, ""],
+  [/\bbasically,?\s+/gi, ""],
+  [/\bpretty much\s+/gi, ""],
+  [/\bfor sure\b/gi, ""],
+  [/\bI guess\s+/gi, ""],
+  [/\bdefinitely\s+/gi, ""],
+  [/\bliterally\s+/gi, ""],
+  [/\bneedless to say,?\s+/gi, ""],
+  [/\bof course,?\s+/gi, ""],
 ];
 
 /** Deterministically strip stock AI phrases. Never changes facts — only wording. */
@@ -328,6 +338,7 @@ export function scrubCliches(text: string): string {
   out = out.replace(/ {2,}/g, " ");
   out = out.replace(/\s+([,.!?;:])/g, "$1");
   out = out.replace(/\n{3,}/g, "\n\n");
+  out = out.replace(/(^|[.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase());
   return out.trim();
 }
 

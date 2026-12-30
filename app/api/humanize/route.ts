@@ -7,14 +7,14 @@ export const maxDuration = 60;
 export const MAX_HUMANIZE_CHARS = 30000;
 const RULES = `Hard rules:
 - Keep every fact, number, name, date, citation like (University of Sunderland, 2026) and Appendix reference exactly.
-- Do not add new facts, examples, module/course/boss details or opinions not in original. Do not cut points. Similar length (±15%).
-- Sentence pattern MUST be very uneven: average 11-14 words. Mix 3-7 word sentences/fragments, 9-15 word sentences, and only occasionally one 22+ word sentence. Never three same-length sentences in a row. Split every long idea.
-- Start every sentence differently. Active voice. Contractions (don't, it's, can't).
-- Simple everyday words only: therefore->so, however->but, demonstrate->show, significant->big, essential->needed, development->growth, individuals->people, approximately->about. Avoid long formal/nominalised words and passive voice. Use contractions in most paragraphs and varied punctuation (; : — ? parentheses) sparingly.
-- Personal student voice where original allows (I, my, for me). Occasional fragment/question fine.
-- Never: moreover, furthermore, additionally, in conclusion, delve, crucial, pivotal, leverage, utilize, it is important to note.
+- Do not add new facts, examples or opinions not in original. Do not cut points. Similar length (±15%).
+- Write like one specific student, not a template: concrete, slightly unexpected word choices a person would pick, not the most obvious synonym. Name things plainly instead of generic phrases ("big deal", "good things", "busy world", "shapes the future" are banned).
+- Rhythm must swing hard: some 3-6 word sentences, most 10-18, now and then one long 24-32 word sentence that runs on with commas/and because the thought did. Never three similar lengths in a row. Vary syntax too: start with a time/place phrase sometimes, a question once in a while, a parenthetical aside, a colon list taken from the original points.
+- Rebuild sentence logic, not just words: change clause order, merge two short points, split one long point, turn a statement into its consequence where meaning allows.
+- NO filler/humanizer dialect: honestly, basically, pretty much, for sure, I guess, definitely, really, very, just, actually, literally, of course, in fact. No stock connectors: moreover, furthermore, additionally, in conclusion, delve, crucial, pivotal, leverage, utilize, it is important to note.
+- Contractions where natural, active voice, personal voice (I, my) only where original allows. Simple words, but not baby words — keep subject terms from the original.
 - Only rewritten text. Keep paragraph breaks. Keep headings exactly as they are.`;
-const PROMPTS=[(t:string)=>`Rewrite as a real student writing reflectively, ${t}. Rebuild every sentence from scratch, change order inside paragraphs where meaning allows.\n${RULES}\n\nText:\n`,(t:string)=>`Rewrite like explaining to a classmate, ${t}, fluent natural English. Short punchy lines, then a longer joined one. Vary rhythm a lot.\n${RULES}\n\nText:\n`,(t:string)=>`Rewrite in plain simple English a school student would write, ${t}. Everyday words, contractions, personal voice, uneven lengths.\n${RULES}\n\nText:\n`];
+const PROMPTS=[(t:string)=>`Rewrite as a real student writing reflectively, ${t}. Rebuild every sentence from scratch, change order inside paragraphs where meaning allows.\n${RULES}\n\nText:\n`,(t:string)=>`Rewrite like explaining your own work to a classmate, ${t}, fluent natural English with your own specific wording.\n${RULES}\n\nText:\n`,(t:string)=>`Rewrite in plain English a school student would write, ${t}, keeping the subject words but changing the sentence shapes completely.\n${RULES}\n\nText:\n`,(t:string)=>`Rewrite this a second time from a different angle, ${t}: start paragraphs differently, front-load different clauses, keep every point.\n${RULES}\n\nText:\n`];
 function scoreCandidate(text:string,original:string){const e=ensembleDetect(text);const sim=similarity(original,text).similarity;const r=wordCount(text)/Math.max(1,wordCount(original));const lp=r<0.85||r>1.15?35:r<0.92||r>1.08?12:0;return{e,sim,total:e.avgAi+e.worstAi*0.5+Math.max(0,sim-55)*0.15+lp};}
 /** Headings / title lines / table rows are structure, not prose — keep verbatim. */
 function isStructureLine(p:string){const t=p.trim();return /^#{1,6}\s/.test(t)||/^\*\*[^*]+\*\*$/.test(t)||/^\|/.test(t)||(wordCount(t)<=10&&!/[.!?]$/.test(t)&&!t.includes(". "));}
@@ -45,7 +45,7 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
   let bestInvalid:{text:string;provider:string;total:number}|null=null;
   for(let attempt=0;attempt<attempts;attempt++){
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
-    const {text,provider}=await generateText(prompt,{maxTokens:Math.min(1500,Math.max(500,Math.ceil(words*1.9)+250)),temperature:0.88+attempt*0.05,rotate:seed+attempt});
+    const {text,provider}=await generateText(prompt,{maxTokens:Math.min(1500,Math.max(500,Math.ceil(words*1.9)+250)),temperature:0.95+attempt*0.07,rotate:seed+attempt});
     if(provider==="fallback")continue;
     const cleaned=repairDegenerate(humanRhythm(scrubCliches(text)));
     if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true,failed:0};
@@ -104,7 +104,7 @@ export async function POST(req:Request){
  async function worker(){
    while(next<proseIdx.length){
      const bi=proseIdx[next++]; const chunk=blocks[bi].text;
-     const r=await humanizeChunk(chunk,tone,bi,"",wordCount(original)<=180&&proseIdx.length===1?2:1);
+     const r=await humanizeChunk(chunk,tone,bi,"",wordCount(original)<=180&&proseIdx.length===1?3:1);
      outputs[bi]=r.text; if(r.ok)providersUsed.add(r.provider); failedSections+=r.failed;
    }
  }
@@ -121,7 +121,7 @@ export async function POST(req:Request){
    async function worker2(){
      while(n2<redo.length){
        const bi=redo[n2++]; const cur=outputs[bi]; const curScore=scoreCandidate(cur,blocks[bi].text);
-       const fb=`\nDetector feedback: still ${curScore.e.avgAi}% AI-like (worst ${curScore.e.worstAi}%). Rewrite much more unevenly: several 3-6 word sentences, average 11-13 words, simpler short words, contractions, I/my voice, different starters, no formal connectors, no passive/nominalised phrasing.`;
+       const fb=`\nDetector feedback: still ${curScore.e.avgAi}% AI-like (worst ${curScore.e.worstAi}%). Rewrite with harder rhythm swing (3-6 word lines next to one 24-32 word line), more specific/unexpected word choices, zero filler (honestly/basically/pretty much/for sure/I guess/definitely/really/very), no generic phrases, different syntax (question, aside, colon list from original points), contractions, different starters.`;
        const r=await humanizeChunk(cur,tone,bi+pass,fb,pass>=3||curScore.e.avgAi>=35?2:1); // best-of-2 only hardest sections
        if(r.ok&&scoreCandidate(r.text,blocks[bi].text).total<curScore.total){outputs[bi]=r.text;providersUsed.add(r.provider);}
      }
