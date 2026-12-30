@@ -7,7 +7,7 @@ export const maxDuration = 60;
 export const MAX_HUMANIZE_CHARS = 30000;
 const RULES = `Hard rules:
 - Keep every fact, number, name, date, citation like (University of Sunderland, 2026) and Appendix reference exactly.
-- Do not add new facts. Do not cut points. Similar length (±15%).
+- Do not add new facts, examples, module/course/boss details or opinions not in original. Do not cut points. Similar length (±15%).
 - Sentence pattern MUST be uneven: mix 3-7 word sentences, 10-15 word sentences, and one longer 25+ word sentence per paragraph. Never three same-length sentences in a row.
 - Start every sentence differently. Active voice. Contractions (don't, it's, can't).
 - Simple everyday words: therefore->so, however->but, demonstrate->show, significant->big, essential->needed.

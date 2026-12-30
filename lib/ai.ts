@@ -344,7 +344,8 @@ export async function generateTextChunked(
 
 /** Generate diverse candidates in parallel (rotated providers + varied prompts). */
 export async function generateCandidates(prompts: string[], opts: GenerateOptions = {}): Promise<{text:string;provider:AIProvider}[]> {
-  const results = await Promise.all(prompts.map((prompt,i)=>generateText(prompt,{...opts,rotate:i,temperature:(opts.temperature??0.85)+i*0.07})));
+  const results: {text:string;provider:AIProvider}[] = [];
+  for (let i=0;i<prompts.length;i++){ results.push(await generateText(prompts[i],{...opts,rotate:i,temperature:(opts.temperature??0.85)+i*0.07})); if(i<prompts.length-1) await sleep(1200); }
   const seen=new Set<string>(); return results.filter(r=>r.provider!=="fallback" && !seen.has(r.text) && seen.add(r.text));
 }
 export function providerStatus(){return {configured:configuredProviders(),chain:["groq","gemini","openrouter","nvidia","huggingface","cloudflare","pollinations"]};}
