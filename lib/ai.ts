@@ -351,3 +351,24 @@ export async function generateCandidates(prompts: string[], opts: GenerateOption
   const seen=new Set<string>(); return results.filter(r=>r.provider!=="fallback" && !seen.has(r.text) && seen.add(r.text));
 }
 export function providerStatus(){return {configured:configuredProviders(),chain:["groq","gemini","openrouter","nvidia","huggingface","cloudflare","pollinations"]};}
+
+/** Safe diagnostics: status codes only, never key values. */
+export async function pingProviders(){
+  const tests:[string,string,string|undefined,string][]=[
+    ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"llama-3.3-70b-versatile"],
+    ["openrouter","https://openrouter.ai/api/v1/chat/completions",process.env.OPENROUTER_API_KEY,"openrouter/free"],
+    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct"],
+    ["huggingface","https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct"],
+  ];
+  const out:Record<string,unknown>={};
+  await Promise.all(tests.map(async([name,url,key,model])=>{
+    if(!key){out[name]="no-key";return;}
+    const t=Date.now();
+    try{const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},body:JSON.stringify({model,messages:[{role:"user",content:"Say OK"}],max_tokens:5}),signal:AbortSignal.timeout(15000)});
+      out[name]={status:r.status,ms:Date.now()-t,body:(await r.text()).slice(0,180)};}catch(e){out[name]={error:String(e).slice(0,120),ms:Date.now()-t};}
+  }));
+  // Gemini separately
+  const gk=process.env.GEMINI_API_KEY; const model=process.env.GEMINI_MODEL??"gemini-3.8-flash";
+  if(!gk) out.gemini="no-key"; else {const t=Date.now(); try{const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":gk},body:JSON.stringify({contents:[{parts:[{text:"Say OK"}]}],generationConfig:{maxOutputTokens:5}}),signal:AbortSignal.timeout(15000)}); out.gemini={model,status:r.status,ms:Date.now()-t,body:(await r.text()).slice(0,180)};}catch(e){out.gemini={error:String(e).slice(0,120)};}}
+  return out;
+}

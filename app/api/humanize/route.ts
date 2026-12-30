@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
-import { AI_UNAVAILABLE_TEXT, generateCandidates, providerStatus } from "@/lib/ai";
+import { AI_UNAVAILABLE_TEXT, generateCandidates, pingProviders, providerStatus } from "@/lib/ai";
 import { humanRhythm, scrubCliches, similarity, wordCount } from "@/lib/text";
 import { ensembleDetect } from "@/lib/detectors";
 export const maxDuration = 60;
@@ -36,4 +36,4 @@ export async function POST(req:Request){
  return NextResponse.json({result:best,provider,words:wordCount(best),aiScore:bestScore.e.avgAi,ensemble:bestScore.e,ensembleBefore:before,similarity:bestScore.sim,passes,history,providers:providerStatus(),note:"Local estimate only — ZeroGPT/GPTZero/Turnitin can still flag it. No bypass guarantee."});
 }
 
-export async function GET(){return NextResponse.json({providers:providerStatus()});}
+export async function GET(req:Request){const ping=new URL(req.url).searchParams.get("ping");return NextResponse.json({providers:providerStatus(),...(ping?{ping:await pingProviders()}:{})});}
