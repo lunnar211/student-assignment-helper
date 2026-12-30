@@ -334,6 +334,8 @@ export function scrubCliches(text: string): string {
  *  vary starters. This targets burstiness — the signal ZeroGPT-style
  *  detectors weigh most. Facts unchanged. */
 export function humanRhythm(text: string): string {
+  const cites: string[] = [];
+  text = text.replace(/\([^)]*\d{4}[^)]*\)/g, (m)=>{cites.push(m); return ` CITATION${cites.length-1} `;});
   let out = scrubCliches(text)
     .replace(/\btherefore\b/gi,"so").replace(/\bhowever\b/gi,"but")
     .replace(/\bconsequently\b/gi,"so").replace(/\bnevertheless\b/gi,"still")
@@ -381,5 +383,7 @@ export function humanRhythm(text: string): string {
     }
     return sents.join(" ");
   });
-  return paras.join("\n\n").trim();
+  let joined = paras.join("\n\n").trim();
+  cites.forEach((c,i)=>{ joined = joined.replace(new RegExp(`CITATION${i}`,"g"), c); });
+  return joined;
 }
