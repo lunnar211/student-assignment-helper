@@ -19,6 +19,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export interface GenerateOptions {
   maxTokens?: number;
   temperature?: number;
+  rotate?: number; // start provider chain at offset for candidate diversity
 }
 
 /** Parse a Pollinations reply: either OpenAI-style JSON or plain text. */
@@ -244,23 +245,21 @@ export async function generateText(
   const maxTokens = opts.maxTokens ?? 3000;
   const temperature = opts.temperature ?? 0.7;
 
-  const groq = await tryGroq(prompt, maxTokens, temperature);
-  if (groq) return { text: groq, provider: "groq" };
-
-  const gemini = await tryGemini(prompt, maxTokens, temperature);
-  if (gemini) return { text: gemini, provider: "gemini" };
-
-  const openrouter = await tryOpenRouter(prompt, maxTokens, temperature);
-  if (openrouter) return { text: openrouter, provider: "openrouter" };
-
-  const nvidia = await tryNvidia(prompt, maxTokens, temperature);
-  if (nvidia) return { text: nvidia, provider: "nvidia" };
-  const hf = await tryHuggingFace(prompt, maxTokens, temperature);
-  if (hf) return { text: hf, provider: "huggingface" };
-  const cf = await tryCloudflare(prompt, maxTokens, temperature);
-  if (cf) return { text: cf, provider: "cloudflare" };
-  const pollinations = await tryPollinations(prompt, temperature);
-  if (pollinations) return { text: pollinations, provider: "pollinations" };
+  const chain: [AIProvider, () => Promise<string | null>][] = [
+    ["groq", () => tryGroq(prompt, maxTokens, temperature)],
+    ["gemini", () => tryGemini(prompt, maxTokens, temperature)],
+    ["openrouter", () => tryOpenRouter(prompt, maxTokens, temperature)],
+    ["nvidia", () => tryNvidia(prompt, maxTokens, temperature)],
+    ["huggingface", () => tryHuggingFace(prompt, maxTokens, temperature)],
+    ["cloudflare", () => tryCloudflare(prompt, maxTokens, temperature)],
+    ["pollinations", () => tryPollinations(prompt, temperature)],
+  ];
+  const start = ((opts.rotate ?? 0) % chain.length + chain.length) % chain.length;
+  const ordered = [...chain.slice(start), ...chain.slice(0, start)];
+  for (const [provider, fn] of ordered) {
+    const text = await fn();
+    if (text) return { text, provider };
+  }
 
   return { text: FALLBACK_TEXT, provider: "fallback" };
 }
@@ -342,3 +341,10 @@ export async function generateTextChunked(
     chunkCount: chunks.length,
   };
 }
+
+/** Generate diverse candidates in parallel (rotated providers + varied prompts). */
+export async function generateCandidates(prompts: string[], opts: GenerateOptions = {}): Promise<{text:string;provider:AIProvider}[]> {
+  const results = await Promise.all(prompts.map((prompt,i)=>generateText(prompt,{...opts,rotate:i,temperature:(opts.temperature??0.85)+i*0.07})));
+  const seen=new Set<string>(); return results.filter(r=>r.provider!=="fallback" && !seen.has(r.text) && seen.add(r.text));
+}
+export function providerStatus(){return {configured:configuredProviders(),chain:["groq","gemini","openrouter","nvidia","huggingface","cloudflare","pollinations"]};}

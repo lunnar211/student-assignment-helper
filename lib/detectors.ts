@@ -7,7 +7,7 @@ import { detectAI, sentences, tokenize } from "./text";
  * one and 100% AI on another. They mostly weigh perplexity (predictable words)
  * + burstiness (sentence-length variation). No free humanizer reliably beats
  * ZeroGPT/Turnitin, and Turnitin flags humanizer text. So we do NOT claim to
- * run those sites. We run 6 independent local heuristics modelled on the
+ * run those sites. We run 7 independent local heuristics modelled on the
  * signals those detectors publish, compare them, and iterate the humanizer
  * against the worst score. Estimate only — never a pass guarantee.
  */
@@ -30,14 +30,23 @@ export function ensembleDetect(text: string): EnsembleResult {
   const starterDiv = starters.length ? new Set(starters).size/starters.length : 1;
   const punctDiv = new Set(text.match(/[,;:!?—–()-]/g)||[]).size;
   const base = detectAI(text);
+  const formalWords = "therefore however furthermore moreover consequently nevertheless regarding concerning approximately demonstrate demonstrates indicate indicates significant significantly various numerous essential crucial pivotal comprehensive furthermore additionally overall particularly specifically effectively efficiently furthermore initial currently previously subsequently ultimately regarding".split(" ");
+  const formalHits = words.filter(w=>formalWords.includes(w)).length;
+  const formalRatio = words.length?formalHits/words.length:0;
+  const longWords = words.filter(w=>w.length>=9).length; const longRatio=words.length?longWords/words.length:0;
+  const firstPerson = (text.match(/\b(I|my|me|we|our)\b/g)||[]).length;
+  const passive = (text.match(/\b(is|are|was|were|be|been|being)\s+\w+(ed|en)\b/gi)||[]).length;
+  const nominal = words.filter(w=>/(tion|sion|ment|ness|ity|ance|ence)$/.test(w)).length;
+  const uniformPenalty = burst<0.3?26:burst<0.45?16:burst<0.6?6:0;
 
   const methods: MethodScore[] = [
-    { id:"burstiness", name:"Burstiness check", styleOf:"ZeroGPT-style signal", aiScore: clamp(sents.length<3?45: burst<0.25?88: burst<0.4?68: burst<0.55?42:18), humanScore:0, signal:`Sentence-length variation ${(burst*100).toFixed(0)}% (human writing varies a lot)` },
-    { id:"perplexity", name:"Perplexity proxy", styleOf:"GPTZero-style signal", aiScore: clamp(30 + commonRatio*90 - ttr*35), humanScore:0, signal:`Predictable common words ${(commonRatio*100).toFixed(0)}%, vocabulary variety ${(ttr*100).toFixed(0)}%` },
-    { id:"phrases", name:"Stock-phrase check", styleOf:"Copyleaks-style signal", aiScore: clamp(12 + base.stats.aiPhraseHits.length*18 + base.stats.repeatedTrigrams*7), humanScore:0, signal: base.stats.aiPhraseHits.length?`AI phrases: ${base.stats.aiPhraseHits.slice(0,4).join(", ")}`:"No stock AI phrases found" },
-    { id:"rhythm", name:"Rhythm & starters", styleOf:"QuillBot-style signal", aiScore: clamp(75 - starterDiv*45 - Math.min(punctDiv,6)*4), humanScore:0, signal:`Sentence starters ${(starterDiv*100).toFixed(0)}% different, ${punctDiv} punctuation types` },
-    { id:"voice", name:"Natural voice check", styleOf:"Sapling-style signal", aiScore: clamp(62 - Math.min(contractions,8)*6 - (avg<16?12:0) + (avg>26?14:0)), humanScore:0, signal:`${contractions} contractions, avg sentence ${avg.toFixed(0)} words` },
-    { id:"combined", name:"Combined heuristic", styleOf:"Our original detector", aiScore: base.score, humanScore:0, signal: base.verdict },
+    { id:"burstiness", name:"Burstiness check", styleOf:"ZeroGPT-style signal", aiScore: clamp(28 + uniformPenalty + (avg>20?22:avg>16?12:0) + formalRatio*220 - Math.min(contractions,6)*3), humanScore:0, signal:`Sentence variation ${(burst*100).toFixed(0)}%, avg ${avg.toFixed(0)} words, formal words ${(formalRatio*100).toFixed(1)}%` },
+    { id:"perplexity", name:"Perplexity proxy", styleOf:"GPTZero-style signal", aiScore: clamp(22 + commonRatio*70 - ttr*25 + longRatio*90 + uniformPenalty*0.7), humanScore:0, signal:`Predictable words ${(commonRatio*100).toFixed(0)}%, long words ${(longRatio*100).toFixed(0)}%, variety ${(ttr*100).toFixed(0)}%` },
+    { id:"phrases", name:"Stock-phrase check", styleOf:"Copyleaks-style signal", aiScore: clamp(18 + base.stats.aiPhraseHits.length*16 + base.stats.repeatedTrigrams*6 + formalHits*4), humanScore:0, signal: base.stats.aiPhraseHits.length?`AI phrases: ${base.stats.aiPhraseHits.slice(0,4).join(", ")}`:`${formalHits} formal connector words` },
+    { id:"rhythm", name:"Rhythm & starters", styleOf:"QuillBot-style signal", aiScore: clamp(58 - starterDiv*28 - Math.min(punctDiv,6)*3 + uniformPenalty + (avg>20?14:0)), humanScore:0, signal:`Starters ${(starterDiv*100).toFixed(0)}% different, ${punctDiv} punctuation types, avg ${avg.toFixed(0)} words` },
+    { id:"voice", name:"Natural voice check", styleOf:"JustDone-style signal", aiScore: clamp(48 - Math.min(contractions,8)*5 - Math.min(firstPerson,6)*4 + (avg>18?18:avg>14?8:-8) + formalRatio*180), humanScore:0, signal:`${contractions} contractions, ${firstPerson} personal words, avg sentence ${avg.toFixed(0)} words` },
+    { id:"academic", name:"Academic-formality check", styleOf:"Solvely/Turnitin-style signal", aiScore: clamp(24 + longRatio*130 + nominal/Math.max(1,sents.length)*9 + passive*3 + formalRatio*160 - Math.min(contractions,6)*4), humanScore:0, signal:`${nominal} nominalisations, ${passive} passive forms, long words ${(longRatio*100).toFixed(0)}%` },
+    { id:"combined", name:"Combined heuristic", styleOf:"Our original detector", aiScore: clamp(base.score + formalRatio*120 + (avg>20?12:0) - Math.min(contractions,6)*2), humanScore:0, signal: base.verdict },
   ];
   methods.forEach(m=>m.humanScore=100-m.aiScore);
   const scores = methods.map(m=>m.aiScore);

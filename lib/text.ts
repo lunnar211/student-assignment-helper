@@ -335,7 +335,23 @@ export function scrubCliches(text: string): string {
  *  detectors weigh most. Facts unchanged. */
 export function humanRhythm(text: string): string {
   let out = scrubCliches(text)
-    .replace(/\bdo not\b/gi,"don't").replace(/\bcannot\b/gi,"can't")
+    .replace(/\btherefore\b/gi,"so").replace(/\bhowever\b/gi,"but")
+    .replace(/\bconsequently\b/gi,"so").replace(/\bnevertheless\b/gi,"still")
+    .replace(/\bin the field of\b/gi,"in").replace(/\bdue to the fact that\b/gi,"because")
+    .replace(/\bin order to\b/gi,"to").replace(/\ba large number of\b/gi,"many")
+    .replace(/\bdemonstrates\b/gi,"shows").replace(/\bdemonstrate\b/gi,"show")
+    .replace(/\bindicates\b/gi,"shows").replace(/\bapproximately\b/gi,"about")
+    .replace(/\bsignificant\b/gi,"big").replace(/\bsignificantly\b/gi,"a lot")
+    .replace(/\bessential\b/gi,"needed").replace(/\bvarious\b/gi,"different")
+    .replace(/\bnumerous\b/gi,"many").replace(/\bregarding\b/gi,"about")
+    .replace(/\bconcerning\b/gi,"about").replace(/\bpreviously\b/gi,"before")
+    .replace(/\bsubsequently\b/gi,"later").replace(/\bultimately\b/gi,"in the end")
+    .replace(/\bcurrently\b/gi,"now").replace(/\binitial\b/gi,"first")
+    .replace(/\bdo not\b/gi,"don't").replace(/\bdoes not\b/gi,"doesn't")
+    .replace(/\bdid not\b/gi,"didn't").replace(/\bis not\b/gi,"isn't")
+    .replace(/\bare not\b/gi,"aren't").replace(/\bwas not\b/gi,"wasn't")
+    .replace(/\bI am\b/g,"I'm").replace(/\bI have\b/g,"I've")
+    .replace(/\bI will\b/g,"I'll").replace(/\bwe have\b/gi,"we've").replace(/\bcannot\b/gi,"can't")
     .replace(/\bit is\b/gi,"it's").replace(/\bthat is\b/gi,"that's")
     .replace(/\bthere is\b/gi,"there's").replace(/\byou are\b/gi,"you're")
     .replace(/\bwe are\b/gi,"we're").replace(/\bthey are\b/gi,"they're")
@@ -344,7 +360,7 @@ export function humanRhythm(text: string): string {
     let sents = sentences(p);
     // split sentences >26 words at a comma/and into short+long (burstiness)
     sents = sents.flatMap(s=>{
-      const w=s.split(/\s+/); if(w.length<=26) return [s];
+      const w=s.split(/\s+/); if(w.length<=20) return [s];
       const mid=Math.floor(w.length/2);
       let cut=-1; for(let i=mid-6;i<Math.min(w.length-5,mid+8);i++){ if(/,$/.test(w[i])||w[i]==="and"||w[i]==="but"){cut=i;break;} }
       if(cut<5) return [s];

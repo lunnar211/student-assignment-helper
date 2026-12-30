@@ -7,7 +7,7 @@ export const maxDuration = 60;
 
 export const MAX_PARAPHRASE_CHARS = 30000;
 
-type Tone = "standard" | "formal" | "simple" | "academic" | "shorten" | "expand";
+type Tone = "standard" | "formal" | "simple" | "academic" | "shorten" | "expand" | "casual" | "personal" | "fluent" | "creative";
 
 const TONE_GUIDANCE: Record<Tone, string> = {
   standard: "clear natural English",
@@ -18,6 +18,10 @@ const TONE_GUIDANCE: Record<Tone, string> = {
     "shorter, tighter English — cut filler words and repeat ideas, keep the same meaning and facts, and make the result clearly shorter than the original",
   expand:
     "longer, fuller English — add helpful detail, examples and explanation, keep the same meaning and facts, and make the result clearly longer than the original",
+  casual: "casual friendly English with contractions and uneven sentence lengths",
+  personal: "personal reflective student voice (I/my), uneven sentence lengths, simple words",
+  fluent: "fluent natural English, varied rhythm, contractions, simple everyday words",
+  creative: "creative vivid English with varied sentence lengths and fresh starters",
 };
 
 export async function POST(req: Request) {
@@ -52,7 +56,7 @@ export async function POST(req: Request) {
     tone !== "simple" &&
     tone !== "academic" &&
     tone !== "shorten" &&
-    tone !== "expand"
+    tone !== "expand" && tone !== "casual" && tone !== "personal" && tone !== "fluent" && tone !== "creative"
   ) {
     return NextResponse.json(
       {

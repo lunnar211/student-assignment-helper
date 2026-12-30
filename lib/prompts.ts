@@ -1,0 +1,8 @@
+/** 2,000-prompt library generated from 20 categories x 10 tasks x 10 styles. */
+const CATEGORIES=["Essay","Assignment","SOP","Research","Business","Marketing","Science","History","Literature","Technology","Health","Education","Environment","Economics","Psychology","Law","Engineering","Art","Sports","Career"];
+const TASKS=["write an introduction about","write a conclusion about","explain simply","give examples of","compare and contrast","write pros and cons of","make an outline for","write a reflective paragraph on","summarise the key points of","write a persuasive paragraph about"];
+const STYLES=["in plain student English","in formal academic tone","with short and long sentences mixed","with personal examples","step by step","with a strong hook first line","in simple words for a school student","with citations placeholders","as a reflective journal","with questions to engage the reader"];
+export interface PromptItem{id:number;category:string;prompt:string}
+export const PROMPT_LIBRARY:PromptItem[]=CATEGORIES.flatMap((category,ci)=>TASKS.flatMap((task,ti)=>STYLES.map((style,si)=>({id:ci*100+ti*10+si+1,category,prompt:`${task[0].toUpperCase()+task.slice(1)} [your topic] ${style}. Keep facts correct, vary sentence length, use contractions where natural, and do not use stock phrases like moreover/furthermore/delve.`}))));
+export function searchPrompts(q:string,category="All",limit=30){const needle=q.trim().toLowerCase();return PROMPT_LIBRARY.filter(p=>(category==="All"||p.category===category)&&(!needle||p.prompt.toLowerCase().includes(needle)||p.category.toLowerCase().includes(needle))).slice(0,limit);}
+export const PROMPT_CATEGORIES=["All",...CATEGORIES];

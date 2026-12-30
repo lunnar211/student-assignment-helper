@@ -30,7 +30,8 @@ import {
 } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
 import type { DetectResult, SimilarityResult } from "@/lib/text";
-import { wordCount } from "@/lib/text";
+import { wordCount, sentences } from "@/lib/text";
+import { PROMPT_LIBRARY, PROMPT_CATEGORIES, searchPrompts } from "@/lib/prompts";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
 import { ensembleDetect, DETECTOR_RESEARCH } from "@/lib/detectors";
@@ -179,6 +180,9 @@ export default function AllInOnePage() {
   const [showParaphrased, setShowParaphrased] = useState(false);
   const [showHumanized, setShowHumanized] = useState(false);
   const [loopNote, setLoopNote] = useState("");
+  const [tone, setTone] = useState("personal");
+  const [promptQuery, setPromptQuery] = useState(""); const [promptCat, setPromptCat] = useState("All");
+  const [rewriting, setRewriting] = useState<number|null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const updateStep = (index: number, status: StepStatus, note = "") => {
@@ -292,7 +296,7 @@ export default function AllInOnePage() {
       setLoopNote(loop === 1 ? `Round 1 of ${MAX_LOOPS} — steps 3-6` : `Not pass yet — loop round ${loop} of ${MAX_LOOPS}: paraphrase + humanize + fix + re-check again`);
       // Step 3: paraphrase (sequential — step 4 depends on it).
       updateStep(2, "running", `Round ${loop}: rewriting`);
-      const para = await postAiWithRetry("/api/paraphrase", { text: loopInput, tone: "standard" });
+      const para = await postAiWithRetry("/api/paraphrase", { text: loopInput, tone });
       if (
         para.ok &&
         para.data.provider !== "fallback" &&
@@ -308,7 +312,7 @@ export default function AllInOnePage() {
       // Step 4: humanize the paraphrased text (or the original if paraphrase failed).
       updateStep(3, "running");
       const humanizeInput = paraphrased ?? loopInput;
-      const hum = await postAiWithRetry("/api/humanize", { text: humanizeInput });
+      const hum = await postAiWithRetry("/api/humanize", { text: humanizeInput, tone });
       if (
         hum.ok &&
         hum.data.provider !== "fallback" &&
@@ -569,6 +573,7 @@ export default function AllInOnePage() {
           </span>
         </div>
 
+        <div className="mt-5 flex flex-wrap items-center gap-2 text-sm"><span className="font-semibold">Tone:</span>{["personal","casual","fluent","simple","formal","academic","creative","standard"].map(t=><button key={t} onClick={()=>setTone(t)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${tone===t?"bg-slate-900 text-white":"bg-white ring-slate-200"}`}>{t}</button>)}<span className="text-xs text-slate-500">fluent English · rewrite full sentences · personalized suggestions below</span></div>
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <PrimaryButton onClick={run} disabled={!canRun} loading={running}>
             <Sparkles className="h-4 w-4" />
@@ -816,7 +821,7 @@ export default function AllInOnePage() {
             {result.verdict && <div className="card mt-5 p-5"><h3 className="text-sm font-semibold">{result.verdict.pass ? "✅ Loop PASS" : "⚠️ Loop finished — best round kept"} · {result.loops} round{result.loops===1?"":"s"}</h3><ul className="mt-2 space-y-1 text-xs text-slate-600">{result.loopHistory.map((h,i)=><li key={i}>{h}</li>)}</ul><p className="mt-2 text-xs">{result.verdict.format.detail}</p>{!result.verdict.pass && <p className="mt-1 text-xs text-rose-600">Still: {result.verdict.reasons.join("; ")} — no detector pass is guaranteed; adding your own words helps most.</p>}</div>}
             {/* Multi-detector comparison */}
             <div className="card mt-5 p-5 sm:p-6 overflow-x-auto">
-              <h3 className="text-sm font-semibold text-slate-900">How humanized? 6 detector methods compared</h3>
+              <h3 className="text-sm font-semibold text-slate-900">How humanized? 7 detector methods compared (ZeroGPT/JustDone/GPTZero/QuillBot/Solvely-style)</h3>
               <p className="mt-1 text-xs text-slate-500">Local methods modelled on signals ZeroGPT/GPTZero/Copyleaks publish (perplexity + burstiness). Not those sites themselves — detectors disagree with each other, and no tool can guarantee a ZeroGPT/Turnitin pass. Turnitin flags humanizer text.</p>
               <table className="mt-4 w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-2">Method</th><th>Before AI%</th><th>After AI%</th><th>Humanized</th><th>Signal</th></tr></thead>
               <tbody>{ensembleDetect(result.finalText).methods.map((m,i)=>{const b=ensembleDetect(result.original).methods[i];return(<tr key={m.id} className="border-t border-slate-100"><td className="py-2 font-medium">{m.name}<span className="block text-[11px] text-slate-400">{m.styleOf}</span></td><td>{b.aiScore}%</td><td className="font-bold text-emerald-600">{m.aiScore}%</td><td>{m.humanScore}%</td><td className="text-xs text-slate-500">{m.signal}</td></tr>)})}</tbody></table>
@@ -878,6 +883,15 @@ export default function AllInOnePage() {
           </motion.div>
         )}
       </AnimatePresence>
+      <div className="card mt-5 p-5 sm:p-6">
+        <h3 className="text-sm font-semibold">2,000 AI prompts library ({PROMPT_LIBRARY.length} prompts)</h3>
+        <div className="mt-3 flex flex-wrap gap-2"><input value={promptQuery} onChange={e=>setPromptQuery(e.target.value)} placeholder="Search prompts…" className="rounded-full border px-4 py-2 text-sm"/><select value={promptCat} onChange={e=>setPromptCat(e.target.value)} className="rounded-full border px-3 py-2 text-sm">{PROMPT_CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
+        <ul className="mt-3 space-y-2">{searchPrompts(promptQuery,promptCat,12).map(pr=><li key={pr.id} className="flex gap-2 text-sm"><span className="font-semibold text-brand-600">{pr.category}</span><span className="flex-1">{pr.prompt}</span><button className="text-xs font-semibold underline" onClick={()=>navigator.clipboard?.writeText(pr.prompt)}>Copy</button><button className="text-xs font-semibold underline" onClick={()=>setText(pr.prompt)}>Use</button></li>)}</ul>
+      </div>
+      {result && <div className="card mt-5 p-5 sm:p-6"><h3 className="text-sm font-semibold">Personalized suggestions + rewrite any sentence with a click</h3>
+        <ul className="mt-2 list-disc pl-5 text-sm text-slate-600">{ensembleDetect(result.finalText).methods.filter(m=>m.aiScore>=35).map(m=><li key={m.id}>{m.name}: {m.signal} — shorten some sentences, lengthen others, use simpler words and your own example.</li>)}{ensembleDetect(result.finalText).avgAi<35&&<li>Reads human locally. Still read aloud and add one personal example only you know.</li>}</ul>
+        <div className="mt-4 space-y-2">{sentences(result.finalText).map((sent,i)=><div key={i} className="flex gap-2 text-sm"><span className="flex-1">{sent}</span><button disabled={rewriting!==null} className="shrink-0 rounded-full bg-slate-900 px-3 py-1 text-xs font-semibold text-white disabled:opacity-50" onClick={async()=>{setRewriting(i);const r=await postAiWithRetry("/api/paraphrase",{text:sent,tone});if(r.ok&&typeof r.data.result==="string"){const parts=sentences(result.finalText);parts[i]=(r.data.result as string).trim();setResult({...result,finalText:parts.join(" ")});}setRewriting(null);}}>{rewriting===i?"Rewriting…":"Rewrite"}</button></div>)}</div>
+      </div>}
     </ToolShell>
   );
 }
