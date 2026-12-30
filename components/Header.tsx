@@ -21,7 +21,10 @@ const TOOLS: NavLink[] = [
   { href: "/similarity-checker", label: "Similarity" },
   { href: "/grammar-checker", label: "Grammar" },
   { href: "/summarizer", label: "Summarizer", badge: "NEW" },
-  { href: "/citation-generator", label: "Citations", badge: "NEW" },
+  { href: "/citation-generator", label: "Citations" },
+  { href: "/plagiarism-checker", label: "Plagiarism Report", badge: "NEW" },
+  { href: "/proofreader", label: "Proofreader", badge: "NEW" },
+  { href: "/self-plagiarism-checker", label: "Self-Plagiarism" },
 ];
 
 const PAGES: NavLink[] = [

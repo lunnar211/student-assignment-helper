@@ -18,6 +18,8 @@ import {
   Scale,
   ScanSearch,
   ShieldCheck,
+  SpellCheck,
+  CopyCheck,
   Smartphone,
   Wand2,
   Wrench,
@@ -79,6 +81,9 @@ const TOOLS = [
     title: "Citation Generator",
     description: "Build a correct reference in APA, MLA or Chicago style in seconds — no login, nothing stored.",
   },
+  { href: "/plagiarism-checker", icon: ShieldCheck, title: "Plagiarism Report", description: "Full sentence-by-sentence overlap report against your source text." },
+  { href: "/proofreader", icon: SpellCheck, title: "AI Proofreader", description: "Auto-fix grammar, spelling and awkward phrasing in one click." },
+  { href: "/self-plagiarism-checker", icon: CopyCheck, title: "Self-Plagiarism Checker", description: "Check reuse of your own previous work and repeated phrases." },
 ];
 
 const STEPS = [

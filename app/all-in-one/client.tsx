@@ -31,6 +31,8 @@ import {
 import WordStats from "@/components/WordStats";
 import type { DetectResult, SimilarityResult } from "@/lib/text";
 import { wordCount } from "@/lib/text";
+import { ACCEPTED, extractFileText } from "@/lib/extract";
+import { plagiarismReport, repeatedPhrases } from "@/lib/report";
 
 const MAX_CHARS = 30000;
 const MIN_CHARS = 30;
@@ -180,55 +182,14 @@ export default function AllInOnePage() {
   };
 
   const extractTextFromFile = async (file: File) => {
-    setExtracting(true);
-    setFileNote("");
-    setPageCount(null);
+    setExtracting(true); setFileNote(""); setPageCount(null);
     try {
-      if (file.name.toLowerCase().endsWith(".txt")) {
-        const content = await file.text();
-        applyExtracted(content, file.name, null, "Text file loaded.");
-        return;
-      }
-      if (file.size > MAX_FILE_MB * 1024 * 1024) {
-        setFileNote(`That file is over ${MAX_FILE_MB} MB — please use a smaller PDF.`);
-        return;
-      }
-      const pdfjsLib = await import("pdfjs-dist");
-      pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
-      const buf = await file.arrayBuffer();
-      const doc = await pdfjsLib.getDocument({ data: buf }).promise;
-      let out = "";
-      for (let p = 1; p <= doc.numPages; p++) {
-        const page = await doc.getPage(p);
-        const content = await page.getTextContent();
-        let pageText = "";
-        let line = "";
-        for (const item of content.items) {
-          if (!("str" in item)) continue;
-          line += `${item.str} `;
-          if (item.hasEOL) {
-            pageText += `${line.trim()}\n`;
-            line = "";
-          }
-        }
-        if (line.trim()) pageText += `${line.trim()}\n`;
-        out += `${pageText}\n`;
-      }
-      const cleaned = out.replace(/ {2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-      if (!cleaned) {
-        setFileNote(
-          "No text found in this PDF — it may be a scanned image. Try a text-based PDF or paste the text instead.",
-        );
-        return;
-      }
-      applyExtracted(cleaned, file.name, doc.numPages, "PDF text extracted in your browser.");
-    } catch {
-      setFileNote(
-        "Could not read that file. Make sure it is a normal PDF (not password-protected) and try again.",
-      );
-    } finally {
-      setExtracting(false);
-    }
+      if (file.size > MAX_FILE_MB * 1024 * 1024) { setFileNote(`That file is over ${MAX_FILE_MB} MB.`); return; }
+      const r = await extractFileText(file);
+      if (!r.text.trim()) { setFileNote("No text found — scanned image file? Paste text instead."); return; }
+      applyExtracted(r.text, file.name, r.pages ?? null, "File text extracted in your browser.");
+    } catch (e) { setFileNote(e instanceof Error ? e.message : "Could not read that file."); }
+    finally { setExtracting(false); }
   };
 
   const applyExtracted = (
@@ -252,11 +213,7 @@ export default function AllInOnePage() {
 
   const handleFile = (file: File | undefined | null) => {
     if (!file || extracting) return;
-    const lower = file.name.toLowerCase();
-    if (!lower.endsWith(".pdf") && !lower.endsWith(".txt")) {
-      setFileNote("Please upload a .pdf file (or a .txt file).");
-      return;
-    }
+
     void extractTextFromFile(file);
   };
 
@@ -525,7 +482,7 @@ export default function AllInOnePage() {
             <FileUp className="h-5 w-5" />
           </span>
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            Drop your PDF here, or{" "}
+            Drop your file here (PDF/DOCX/ODT/PPTX/XLSX/TXT), or{" "}
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -535,13 +492,13 @@ export default function AllInOnePage() {
             </button>
           </p>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            PDF or .txt, up to {MAX_FILE_MB} MB. The text is extracted in your browser —
+            PDF, DOCX, ODT, PPTX, XLSX, TXT and more, up to {MAX_FILE_MB} MB. The text is extracted in your browser —
             your file never leaves your device.
           </p>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.txt"
+            accept={ACCEPTED}
             className="hidden"
             onChange={(e) => {
               handleFile(e.target.files?.[0]);
@@ -720,6 +677,14 @@ export default function AllInOnePage() {
               >
                 <FileText className="h-4 w-4" />
                 {downloading ? "Preparing…" : "Download .docx"}
+              </button>
+              <button onClick={() => {
+                const rep = plagiarismReport(result.finalText, result.original);
+                const full = { plagiarismVsOriginal: rep, repeatedPhrases: repeatedPhrases(result.finalText), aiBefore: result.aiBefore, aiAfter: result.aiAfter, grammarFixes: result.fixes, note: "Estimate only. Not a Turnitin/web database check." };
+                const blob = new Blob([JSON.stringify(full, null, 2)], { type: "text/plain" });
+                const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "Full-Report.txt"; a.click();
+              }} className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50">
+                <Download className="h-4 w-4" /> Download full report
               </button>
             </div>
 
