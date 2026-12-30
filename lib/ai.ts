@@ -5,6 +5,9 @@ export type AIProvider =
   | "gemini"
   | "openrouter"
   | "pollinations"
+  | "nvidia"
+  | "huggingface"
+  | "cloudflare"
   | "fallback";
 
 export const AI_UNAVAILABLE_TEXT =
@@ -163,6 +166,25 @@ async function tryOpenRouter(
   }
 }
 
+
+/** Generic OpenAI-compatible free providers, env keys only (never in code).
+ *  NVIDIA_API_KEY (integrate.api.nvidia.com), HF_TOKEN (router.huggingface.co),
+ *  CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID. Models overridable via env. */
+async function tryOpenAICompat(url:string,key:string|undefined,model:string,prompt:string,maxTokens:number,temperature:number):Promise<string|null>{
+  if(!key) return null;
+  try{ const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},
+    body:JSON.stringify({model,messages:[{role:"system",content:SYSTEM_PROMPT},{role:"user",content:prompt}],temperature,max_tokens:maxTokens}),
+    signal:AbortSignal.timeout(30000)});
+    if(!res.ok) return null;
+    const d=await res.json() as {choices?:{message?:{content?:string}}[]};
+    return d.choices?.[0]?.message?.content?.trim()||null;
+  }catch{return null;}
+}
+const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct",p,m,t);
+const tryHuggingFace=(p:string,m:number,t:number)=>tryOpenAICompat("https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct",p,m,t);
+const tryCloudflare=(p:string,m:number,t:number)=>process.env.CLOUDFLARE_ACCOUNT_ID?tryOpenAICompat(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`,process.env.CLOUDFLARE_API_TOKEN,process.env.CLOUDFLARE_MODEL??"@cf/meta/llama-3.3-70b-instruct-fp8-fast",p,m,t):Promise.resolve(null);
+export function configuredProviders():string[]{return ["GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","NVIDIA_API_KEY","HF_TOKEN","CLOUDFLARE_API_TOKEN"].filter(k=>!!process.env[k]);}
+
 async function tryPollinations(prompt: string, temperature: number): Promise<string | null> {
   // Pollinations' free (anonymous) tier currently exposes a single model family
   // ("openai-fast", aliases "openai" / "gpt-oss"). We still vary the model
@@ -231,6 +253,12 @@ export async function generateText(
   const openrouter = await tryOpenRouter(prompt, maxTokens, temperature);
   if (openrouter) return { text: openrouter, provider: "openrouter" };
 
+  const nvidia = await tryNvidia(prompt, maxTokens, temperature);
+  if (nvidia) return { text: nvidia, provider: "nvidia" };
+  const hf = await tryHuggingFace(prompt, maxTokens, temperature);
+  if (hf) return { text: hf, provider: "huggingface" };
+  const cf = await tryCloudflare(prompt, maxTokens, temperature);
+  if (cf) return { text: cf, provider: "cloudflare" };
   const pollinations = await tryPollinations(prompt, temperature);
   if (pollinations) return { text: pollinations, provider: "pollinations" };
 

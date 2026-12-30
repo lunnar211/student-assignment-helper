@@ -329,3 +329,41 @@ export function scrubCliches(text: string): string {
   out = out.replace(/\n{3,}/g, "\n\n");
   return out.trim();
 }
+
+/** Deterministic human-rhythm pass: contractions, split long even sentences,
+ *  vary starters. This targets burstiness — the signal ZeroGPT-style
+ *  detectors weigh most. Facts unchanged. */
+export function humanRhythm(text: string): string {
+  let out = scrubCliches(text)
+    .replace(/\bdo not\b/gi,"don't").replace(/\bcannot\b/gi,"can't")
+    .replace(/\bit is\b/gi,"it's").replace(/\bthat is\b/gi,"that's")
+    .replace(/\bthere is\b/gi,"there's").replace(/\byou are\b/gi,"you're")
+    .replace(/\bwe are\b/gi,"we're").replace(/\bthey are\b/gi,"they're")
+    .replace(/\bwill not\b/gi,"won't").replace(/\bshould not\b/gi,"shouldn't");
+  const paras = out.split(/\n\s*\n/).map(p=>{
+    let sents = sentences(p);
+    // split sentences >26 words at a comma/and into short+long (burstiness)
+    sents = sents.flatMap(s=>{
+      const w=s.split(/\s+/); if(w.length<=26) return [s];
+      const mid=Math.floor(w.length/2);
+      let cut=-1; for(let i=mid-6;i<Math.min(w.length-5,mid+8);i++){ if(/,$/.test(w[i])||w[i]==="and"||w[i]==="but"){cut=i;break;} }
+      if(cut<5) return [s];
+      const a=w.slice(0,cut+1).join(" ").replace(/,$/,"")+".";
+      let b=w.slice(cut+1).join(" ").replace(/^(and|but)\s+/i,"");
+      b=b.charAt(0).toUpperCase()+b.slice(1); if(!/[.!?]$/.test(b)) b+=".";
+      return [a,b];
+    });
+    // if still uniform, merge two short neighbours once
+    if(sents.length>=4){
+      const lens=sents.map(s=>s.split(/\s+/).length);
+      const avg=lens.reduce((a,b)=>a+b,0)/lens.length;
+      const sd=Math.sqrt(lens.reduce((a,b)=>a+(b-avg)**2,0)/lens.length);
+      if(sd/avg<0.35 && sents.length>=2){
+        const a=sents[0].replace(/[.!?]$/,""); const b=sents[1];
+        sents=[`${a}, and ${b.charAt(0).toLowerCase()+b.slice(1)}`,...sents.slice(2)];
+      }
+    }
+    return sents.join(" ");
+  });
+  return paras.join("\n\n").trim();
+}

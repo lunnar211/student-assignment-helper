@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
 import { AI_UNAVAILABLE_TEXT, processChunks } from "@/lib/ai";
-import { detectAI, scrubCliches, splitIntoChunks, wordCount } from "@/lib/text";
+import { detectAI, humanRhythm, scrubCliches, splitIntoChunks, wordCount } from "@/lib/text";
+import { ensembleDetect } from "@/lib/detectors";
 
 export const maxDuration = 60;
 
 export const MAX_HUMANIZE_CHARS = 30000;
 
-const HUMANIZE_PROMPT_V1 = `Rebuild every sentence from scratch. Do NOT keep any sentence the same — change the words AND the sentence structure of each one. Break long sentences into two short ones. Start sentences in different ways. Mix very short sentences (3-7 words) with longer ones. Use contractions (don't, can't, it's). Use simple everyday words. Write like a student telling a friend. Keep every fact, number, name and date the same, and keep all the points — do not cut anything out. Never use: moreover, furthermore, additionally, in conclusion, delve, crucial, pivotal, leverage, utilize, in essence, it is important to note. Give only the rewritten text.
+const HUMANIZE_PROMPT_V1 = `Rebuild every sentence from scratch. Do NOT keep any sentence the same — change the words AND the sentence structure of each one. Break long sentences into two short ones. Start sentences in different ways. Mix very short sentences (3-7 words) with longer ones. Use contractions (don't, can't, it's). Use simple everyday words. Write like a real student with a personal voice: mix 3-6 word punchy sentences with 25+ word ones, vary every sentence starter, use occasional fragments, questions and everyday connectors (so, but, honestly, in my view). Never keep even sentence lengths. Keep every fact, number, name and date the same, and keep all the points — do not cut anything out. Never use: moreover, furthermore, additionally, in conclusion, delve, crucial, pivotal, leverage, utilize, in essence, it is important to note. Give only the rewritten text.
 
 Text:
 `;
@@ -71,14 +72,14 @@ export async function POST(req: Request) {
 
   const provider =
     pass1.find((r) => r.provider !== "fallback")?.provider ?? "fallback";
-  let bestText = scrubCliches(pass1.map((r) => r.output).join("\n\n"));
-  let bestScore = detectAI(bestText).score;
+  let bestText = humanRhythm(scrubCliches(pass1.map((r) => r.output).join("\n\n")));
+  let bestScore = ensembleDetect(bestText).avgAi;
   let passes = 1;
 
   // Multi-pass: while the score is still 30+ (our "Mixed" band), re-humanize
   // ONLY the chunks that still read AI-like, with a different variation prompt.
   // Keep the best (lowest-score) version seen.
-  while (bestScore >= 30 && passes < 3) {
+  while (bestScore >= 30 && passes < 4) {
     const prompt = passes === 1 ? HUMANIZE_PROMPT_V2 : HUMANIZE_PROMPT_V3;
     const parts = splitIntoChunks(bestText, 700);
     const scored = parts.map((part) => ({
@@ -97,8 +98,8 @@ export async function POST(req: Request) {
     targets.forEach((t, i) => {
       replacement.set(t.part, rerun[i].ok ? rerun[i].output : t.part);
     });
-    const nextText = scrubCliches(parts.map((p) => replacement.get(p) ?? p).join("\n\n"));
-    const nextScore = detectAI(nextText).score;
+    const nextText = humanRhythm(scrubCliches(parts.map((p) => replacement.get(p) ?? p).join("\n\n")));
+    const nextScore = ensembleDetect(nextText).avgAi;
     passes += 1;
     if (nextScore < bestScore) {
       bestText = nextText;
@@ -112,7 +113,7 @@ export async function POST(req: Request) {
     result: bestText,
     provider,
     words: wordCount(bestText),
-    aiScore: bestScore,
+    aiScore: bestScore, ensemble: ensembleDetect(bestText),
     passes,
     bestScore,
     warning:

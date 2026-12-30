@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, LOCAL_RATE_LIMIT } from "@/lib/rate-limit";
 import { detectAI } from "@/lib/text";
+import { ensembleDetect, DETECTOR_RESEARCH } from "@/lib/detectors";
 
 export const maxDuration = 30;
 
@@ -33,6 +34,6 @@ export async function POST(req: Request) {
 
   return NextResponse.json({
     ...result,
-    note: "Estimate only — heuristics, not a guarantee.",
+    ensemble: ensembleDetect(text), research: DETECTOR_RESEARCH, note: "Estimate only — 6 local methods modelled on published detector signals. Not ZeroGPT/Turnitin themselves, no pass guarantee.",
   });
 }

@@ -19,7 +19,7 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import { Document, Packer, Paragraph, TextRun } from "docx";
+import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell } from "docx";
 import {
   ClearButton,
   ErrorBanner,
@@ -33,6 +33,8 @@ import type { DetectResult, SimilarityResult } from "@/lib/text";
 import { wordCount } from "@/lib/text";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
+import { ensembleDetect, DETECTOR_RESEARCH } from "@/lib/detectors";
+import { applyToBlocks, blocksFromText, blocksToHtml, blocksToMd, blocksToRtf, DOWNLOAD_FORMATS, makePdf, type FormatInfo } from "@/lib/format";
 
 const MAX_CHARS = 30000;
 const MIN_CHARS = 30;
@@ -157,6 +159,7 @@ function fixesFromMatches(
 export default function AllInOnePage() {
   const [text, setText] = useState("");
   const [fileName, setFileName] = useState("");
+  const [formatInfo, setFormatInfo] = useState<FormatInfo|null>(null);
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [fileNote, setFileNote] = useState("");
   const [dragActive, setDragActive] = useState(false);
@@ -187,7 +190,7 @@ export default function AllInOnePage() {
       if (file.size > MAX_FILE_MB * 1024 * 1024) { setFileNote(`That file is over ${MAX_FILE_MB} MB.`); return; }
       const r = await extractFileText(file);
       if (!r.text.trim()) { setFileNote("No text found — scanned image file? Paste text instead."); return; }
-      applyExtracted(r.text, file.name, r.pages ?? null, "File text extracted in your browser.");
+      setFormatInfo(r.format); applyExtracted(r.text, file.name, r.pages ?? null, `Format checked first: ${r.format.ext.toUpperCase()} · ${r.format.headings} headings · ${r.format.tables} tables · ${r.format.lists} list items · ${r.format.paragraphs} paragraphs${r.format.fonts.length?` · fonts ${r.format.fonts.join(", ")}`:""}. Download will keep same format/structure.`);
     } catch (e) { setFileNote(e instanceof Error ? e.message : "Could not read that file."); }
     finally { setExtracting(false); }
   };
@@ -416,34 +419,30 @@ export default function AllInOnePage() {
     URL.revokeObjectURL(url);
   };
 
-  const downloadDocx = async () => {
-    if (!result || downloading) return;
-    setDownloading(true);
+  const downloadSameFormat = async (chosen?: string) => {
+    if (!result || downloading) return; setDownloading(true);
     try {
-      const doc = new Document({
-        sections: [
-          {
-            children: result.finalText.split("\n").map(
-              (p) =>
-                new Paragraph({
-                  children: [new TextRun(p)],
-                  spacing: { after: 160 },
-                }),
-            ),
-          },
-        ],
-      });
-      const blob = await Packer.toBlob(doc);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "Assignment-Helper-Fixed-Text.docx";
-      a.click();
-      URL.revokeObjectURL(url);
-    } finally {
-      setDownloading(false);
-    }
+      const blocks = formatInfo ? applyToBlocks(formatInfo.blocks, result.finalText) : blocksFromText(result.finalText);
+      const ext = chosen || formatInfo?.ext || "docx";
+      let blob: Blob; let name: string;
+      if (ext === "pdf") { blob = makePdf(blocks, fileName || "Fixed Document"); name = "Assignment-Helper-Fixed.pdf"; }
+      else if (ext === "txt") { blob = new Blob([result.finalText],{type:"text/plain"}); name = "Assignment-Helper-Fixed.txt"; }
+      else if (ext === "md") { blob = new Blob([blocksToMd(blocks)],{type:"text/markdown"}); name = "Assignment-Helper-Fixed.md"; }
+      else if (ext === "html") { blob = new Blob([blocksToHtml(blocks,fileName||"Fixed Document")],{type:"text/html"}); name = "Assignment-Helper-Fixed.html"; }
+      else if (ext === "rtf") { blob = new Blob([blocksToRtf(blocks)],{type:"application/rtf"}); name = "Assignment-Helper-Fixed.rtf"; }
+      else if (ext === "csv") { blob = new Blob([blocks.map(b=>b.rows?b.rows.map(r=>r.map(c=>`"${c.replace(/"/g,'""')}"`).join(",")).join("\n"):`"${b.text.replace(/"/g,'""')}"`).join("\n")],{type:"text/csv"}); name = "Assignment-Helper-Fixed.csv"; }
+      else if (ext === "json") { blob = new Blob([JSON.stringify({title:fileName,blocks,text:result.finalText},null,2)],{type:"application/json"}); name = "Assignment-Helper-Fixed.json"; }
+      else if (ext === "odt") { const JSZip=(await import("jszip")).default; const z=new JSZip(); z.file("mimetype","application/vnd.oasis.opendocument.text",{compression:"STORE"}); z.file("content.xml",`<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text>${blocks.map(b=>`<text:p>${b.text.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</text:p>`).join("")}</office:text></office:body></office:document-content>`); z.file("META-INF/manifest.xml",`<?xml version="1.0"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>`); blob=await z.generateAsync({type:"blob",mimeType:"application/vnd.oasis.opendocument.text"}); name="Assignment-Helper-Fixed.odt"; }
+      else {
+        const children = blocks.map(b => b.type==="table"&&b.rows
+          ? new Table({ rows: b.rows.map(r=>new TableRow({children:r.map(c=>new TableCell({children:[new Paragraph(c)]}))})) })
+          : new Paragraph({ text:b.text, heading:b.type==="h1"?HeadingLevel.HEADING_1:b.type==="h2"?HeadingLevel.HEADING_2:b.type==="h3"?HeadingLevel.HEADING_3:undefined, bullet:b.type==="li"?{level:0}:undefined, spacing:{after:160} }));
+        blob = await Packer.toBlob(new Document({ sections:[{children}] })); name = "Assignment-Helper-Fixed.docx";
+      }
+      const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name; a.click();
+    } finally { setDownloading(false); }
   };
+  const downloadDocx = downloadSameFormat;
 
   const canRun = text.trim().length >= MIN_CHARS && !running;
   const runningStep = steps.findIndex((s) => s.status === "running");
@@ -671,13 +670,14 @@ export default function AllInOnePage() {
                 Download .txt
               </button>
               <button
-                onClick={downloadDocx}
+                onClick={() => downloadDocx()}
                 disabled={downloading}
                 className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-slate-200 transition-all hover:bg-slate-50 active:scale-95 disabled:opacity-50"
               >
                 <FileText className="h-4 w-4" />
-                {downloading ? "Preparing…" : "Download .docx"}
+                {downloading ? "Preparing…" : `Download same format (${(formatInfo?.ext||"docx").toUpperCase()})`}
               </button>
+              <span className="inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500">Download as:{DOWNLOAD_FORMATS.map(f=><button key={f} onClick={()=>downloadSameFormat(f)} disabled={downloading} className={`rounded-full px-3 py-1.5 ring-1 ${f===(formatInfo?.ext||"docx")?"bg-emerald-600 text-white ring-emerald-600":"bg-white ring-slate-200 hover:bg-slate-50"}`}>{f.toUpperCase()}{f===formatInfo?.ext?" (same)":""}</button>)}</span>
               <button onClick={() => {
                 const rep = plagiarismReport(result.finalText, result.original);
                 const full = { plagiarismVsOriginal: rep, repeatedPhrases: repeatedPhrases(result.finalText), aiBefore: result.aiBefore, aiAfter: result.aiAfter, grammarFixes: result.fixes, note: "Estimate only. Not a Turnitin/web database check." };
@@ -785,6 +785,17 @@ export default function AllInOnePage() {
                   </p>
                 )}
               </div>
+            </div>
+
+            
+            {/* Multi-detector comparison */}
+            <div className="card mt-5 p-5 sm:p-6 overflow-x-auto">
+              <h3 className="text-sm font-semibold text-slate-900">How humanized? 6 detector methods compared</h3>
+              <p className="mt-1 text-xs text-slate-500">Local methods modelled on signals ZeroGPT/GPTZero/Copyleaks publish (perplexity + burstiness). Not those sites themselves — detectors disagree with each other, and no tool can guarantee a ZeroGPT/Turnitin pass. Turnitin flags humanizer text.</p>
+              <table className="mt-4 w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-2">Method</th><th>Before AI%</th><th>After AI%</th><th>Humanized</th><th>Signal</th></tr></thead>
+              <tbody>{ensembleDetect(result.finalText).methods.map((m,i)=>{const b=ensembleDetect(result.original).methods[i];return(<tr key={m.id} className="border-t border-slate-100"><td className="py-2 font-medium">{m.name}<span className="block text-[11px] text-slate-400">{m.styleOf}</span></td><td>{b.aiScore}%</td><td className="font-bold text-emerald-600">{m.aiScore}%</td><td>{m.humanScore}%</td><td className="text-xs text-slate-500">{m.signal}</td></tr>)})}</tbody></table>
+              <p className="mt-3 text-sm font-semibold">Average: {ensembleDetect(result.original).avgAi}% AI → {ensembleDetect(result.finalText).avgAi}% AI · {ensembleDetect(result.finalText).humanized}% humanized · worst method {ensembleDetect(result.finalText).worstAi}%</p>
+              <details className="mt-3 text-xs text-slate-500"><summary className="cursor-pointer font-semibold">Top detector sites researched</summary><ul className="mt-2 space-y-1">{DETECTOR_RESEARCH.map(d=><li key={d.site}><b>{d.site}</b> — free: {d.free}. {d.note}</li>)}</ul></details>
             </div>
 
             {/* Grammar fix list */}
