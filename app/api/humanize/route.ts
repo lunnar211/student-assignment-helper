@@ -25,13 +25,15 @@ export async function POST(req:Request){
  const tone=typeof rawTone==="string"&&rawTone.trim()?rawTone.trim().slice(0,60):"natural student tone";
  const original=text.trim(); const before=ensembleDetect(original);
  let best=original; let bestScore=scoreCandidate(original,original); let provider="fallback"; let passes=0; const history:string[]=[]; let current=original;
- for(let pass=1;pass<=5;pass++){
+ const started=Date.now(); for(let pass=1;pass<=3;pass++){ if(pass>1&&Date.now()-started>35000)break;
   const feedback=pass>1?`\nDetector feedback: ${bestScore.e.methods.filter(m=>m.aiScore>=40).map(m=>`${m.name} ${m.aiScore}% (${m.signal})`).join("; ")}. More uneven sentences, simpler words, more personal.`:"";
   const candidates=await generateCandidates(PROMPTS.map(p=>p(tone)+current+feedback),{maxTokens:3500,temperature:0.88});
-  if(!candidates.length){ if(pass<3){await new Promise(r=>setTimeout(r,6000)); continue;} break; } passes=pass; let improved=false;
+  if(!candidates.length){ if(pass<2&&Date.now()-started<25000){await new Promise(r=>setTimeout(r,3000)); continue;} break; } passes=pass; let improved=false;
   for(const c of candidates){const cleaned=humanRhythm(scrubCliches(c.text)); if(wordCount(cleaned)<wordCount(original)*0.6)continue; const nums=original.match(/\d+(?:\.\d+)?%?/g)||[]; if(nums.some(n=>!cleaned.includes(n)))continue; const cites=original.match(/\([^)]*\d{4}[^)]*\)/g)||[]; if(cites.some(c=>!cleaned.includes(c)))continue; if(/found this|desk last night|break from the books/i.test(cleaned))continue; const sc=scoreCandidate(cleaned,original); if(sc.sim>78)continue; history.push(`pass ${pass} via ${c.provider}: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}% sim ${sc.sim}%`); if(sc.total<bestScore.total){best=cleaned;bestScore=sc;provider=c.provider;improved=true;}}
-  current=best; if(bestScore.e.avgAi<28&&bestScore.e.worstAi<55)break; if(!improved&&pass>=3)break;
+  current=best; if(bestScore.e.avgAi<28&&bestScore.e.worstAi<55)break; if(!improved&&pass>=2)break;
  }
  if(provider==="fallback"||best===original)return NextResponse.json({error:AI_UNAVAILABLE_TEXT,provider:"fallback",aiScore:null,passes:0,ensembleBefore:before,providers:providerStatus()});
  return NextResponse.json({result:best,provider,words:wordCount(best),aiScore:bestScore.e.avgAi,ensemble:bestScore.e,ensembleBefore:before,similarity:bestScore.sim,passes,history,providers:providerStatus(),note:"Local estimate only — ZeroGPT/GPTZero/Turnitin can still flag it. No bypass guarantee."});
 }
+
+export async function GET(){return NextResponse.json({providers:providerStatus()});}

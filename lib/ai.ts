@@ -48,7 +48,7 @@ async function tryGroq(
   const groqKey = process.env.GROQ_API_KEY;
   if (!groqKey) return null;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 1; attempt++) {
     try {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
@@ -69,7 +69,7 @@ async function tryGroq(
           temperature,
           max_tokens: maxTokens,
         }),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(12000),
       });
 
       if (res.ok) {
@@ -112,7 +112,7 @@ async function tryGemini(
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature, maxOutputTokens: maxTokens },
         }),
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(15000),
       },
     );
     if (!res.ok) return null;
@@ -155,7 +155,7 @@ async function tryOpenRouter(
         temperature,
         max_tokens: maxTokens,
       }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -175,7 +175,7 @@ async function tryOpenAICompat(url:string,key:string|undefined,model:string,prom
   if(!key) return null;
   try{ const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},
     body:JSON.stringify({model,messages:[{role:"system",content:SYSTEM_PROMPT},{role:"user",content:prompt}],temperature,max_tokens:maxTokens}),
-    signal:AbortSignal.timeout(30000)});
+    signal:AbortSignal.timeout(15000)});
     if(!res.ok) return null;
     const d=await res.json() as {choices?:{message?:{content?:string}}[]};
     return d.choices?.[0]?.message?.content?.trim()||null;
@@ -212,7 +212,7 @@ async function tryPollinations(prompt: string, temperature: number): Promise<str
       }`;
       const res = await fetch(url, {
         headers: { Accept: "text/plain" },
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(12000),
       });
 
       if (res.ok) {
@@ -344,8 +344,7 @@ export async function generateTextChunked(
 
 /** Generate diverse candidates in parallel (rotated providers + varied prompts). */
 export async function generateCandidates(prompts: string[], opts: GenerateOptions = {}): Promise<{text:string;provider:AIProvider}[]> {
-  const results: {text:string;provider:AIProvider}[] = [];
-  for (let i=0;i<prompts.length;i++){ results.push(await generateText(prompts[i],{...opts,rotate:i,temperature:(opts.temperature??0.85)+i*0.07})); if(i<prompts.length-1) await sleep(1200); }
+  const results = await Promise.all(prompts.map((prompt,i)=>generateText(prompt,{...opts,rotate:i,temperature:(opts.temperature??0.85)+i*0.07})));
   const seen=new Set<string>(); return results.filter(r=>r.provider!=="fallback" && !seen.has(r.text) && seen.add(r.text));
 }
 export function providerStatus(){return {configured:configuredProviders(),chain:["groq","gemini","openrouter","nvidia","huggingface","cloudflare","pollinations"]};}
