@@ -240,6 +240,17 @@ export async function generateText(
   prompt: string,
   opts: GenerateOptions = {},
 ): Promise<{ text: string; provider: AIProvider }> {
+  // Hard cap: sequential provider groups + pollinations retries can exceed
+  // Vercel's 60s function limit when free tiers rate-limit/slow down.
+  return Promise.race([
+    generateTextInner(prompt, opts),
+    sleep(16000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
+  ]);
+}
+async function generateTextInner(
+  prompt: string,
+  opts: GenerateOptions = {},
+): Promise<{ text: string; provider: AIProvider }> {
   const maxTokens = opts.maxTokens ?? 3000;
   const temperature = opts.temperature ?? 0.7;
 
