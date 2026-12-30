@@ -48,7 +48,7 @@ async function tryGroq(
   const groqKey = process.env.GROQ_API_KEY;
   if (!groqKey) return null;
 
-  for (let attempt = 0; attempt < 1; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
@@ -57,7 +57,7 @@ async function tryGroq(
           Authorization: `Bearer ${groqKey}`,
         },
         body: JSON.stringify({
-          model: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b",
+          model: attempt===0?(process.env.GROQ_MODEL ?? "openai/gpt-oss-120b"):"llama-3.3-70b-versatile",
           messages: [
             {
               role: "system",
@@ -102,9 +102,9 @@ async function tryGemini(
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
   const model = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
-  try {
+  for (const modelTry of [model,"gemini-2.0-flash-lite"]) { try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelTry)}:generateContent`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
@@ -116,7 +116,7 @@ async function tryGemini(
         signal: AbortSignal.timeout(18000),
       },
     );
-    if (!res.ok) return null;
+    if (!res.ok) continue;
     const data = (await res.json()) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
     };
@@ -124,10 +124,9 @@ async function tryGemini(
       ?.map((p) => p.text ?? "")
       .join("")
       .trim();
-    return text || null;
-  } catch {
-    return null;
-  }
+    if (text) return text;
+  } catch { /* next model */ } }
+  return null;
 }
 
 /** OpenRouter free router (OPENROUTER_API_KEY in Vercel). */
@@ -182,7 +181,7 @@ async function tryOpenAICompat(url:string,key:string|undefined,model:string,prom
     return d.choices?.[0]?.message?.content?.trim()||null;
   }catch{return null;}
 }
-const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct",p,m,t);
+const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",p,m,t);
 const tryHuggingFace=(p:string,m:number,t:number)=>tryOpenAICompat("https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct",p,m,t);
 const tryCloudflare=(p:string,m:number,t:number)=>process.env.CLOUDFLARE_ACCOUNT_ID?tryOpenAICompat(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`,process.env.CLOUDFLARE_API_TOKEN,process.env.CLOUDFLARE_MODEL??"@cf/meta/llama-3.3-70b-instruct-fp8-fast",p,m,t):Promise.resolve(null);
 export function configuredProviders():string[]{return ["GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","NVIDIA_API_KEY","HF_TOKEN","CLOUDFLARE_API_TOKEN"].filter(k=>!!process.env[k]);}
@@ -363,7 +362,7 @@ export async function pingProviders(){
   const tests:[string,string,string|undefined,string][]=[
     ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"openai/gpt-oss-120b"],
     ["openrouter","https://openrouter.ai/api/v1/chat/completions",process.env.OPENROUTER_API_KEY,"openrouter/free"],
-    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct"],
+    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"],
     ["huggingface","https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct"],
   ];
   const out:Record<string,unknown>={};
