@@ -194,10 +194,8 @@ async function tryPollinations(prompt: string, temperature: number): Promise<str
   const attempts: { model?: string; seed?: number }[] = [
     {},
     { model: "openai-fast", seed: Math.floor(Math.random() * 1_000_000_000) },
-    { model: "gpt-oss", seed: Math.floor(Math.random() * 1_000_000_000) },
-    { model: "openai-fast", seed: Math.floor(Math.random() * 1_000_000_000) },
   ];
-  const backoffs = [2000, 5000, 10000];
+  const backoffs = [500, 1000];
 
   for (let i = 0; i < attempts.length; i++) {
     try {

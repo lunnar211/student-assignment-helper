@@ -41,7 +41,7 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
     const good=cands.filter(c=>c.ok);
     if(good.length) return good.sort((a,b)=>scoreCandidate(a.text,chunk).total-scoreCandidate(b.text,chunk).total)[0];
   }
-  const attempts=words>280?2:3;
+  const attempts=2;
   let bestInvalid:{text:string;provider:string;total:number}|null=null;
   for(let attempt=0;attempt<attempts;attempt++){
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
@@ -113,7 +113,7 @@ export async function POST(req:Request){
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Extra passes on sections still scoring >=18, target avg <20.
- for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<42000;pass++){
+ for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<28000;pass++){
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.filter(bi=>ensembleDetect(outputs[bi]).avgAi>=18).slice(0,Math.max(1,Math.ceil(proseIdx.length*0.75)));
    if(!redo.length)break;
@@ -134,7 +134,7 @@ export async function POST(req:Request){
  }
  // Provider variance: a bad run can ship local-rhythm text scoring 40%+.
  // Short/medium text gets fresh best-of-3 attempts until target or time.
- for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=500&&Date.now()-started<25000;extra++){
+ for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=500&&Date.now()-started<18000;extra++){
    const r=await humanizeChunk(original,tone,extra*13+5,"",2);
    if(r.ok){const sc=scoreCandidate(r.text,original);history.push(`fresh attempt ${extra+1}: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}%`);if(sc.total<bestScore.total){best=r.text;bestScore=sc;providersUsed.add(r.provider);}}
  }
