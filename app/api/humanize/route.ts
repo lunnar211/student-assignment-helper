@@ -77,7 +77,7 @@ export async function POST(req:Request){
  const {text,tone:rawTone,level:rawLevel}=body as {text?:unknown;tone?:unknown;level?:unknown};
  const level=["light","medium","aggressive","ninja"].includes(String(rawLevel))?String(rawLevel):"aggressive";
  const targetAvg=level==="light"?30:level==="medium"?20:level==="ninja"?14:17;
- const maxPass=level==="light"?1:level==="medium"?2:level==="ninja"?4:3;
+ const maxPass=level==="light"?1:level==="medium"?2:level==="ninja"?2:3;
  if(typeof text!=="string"||text.trim().length<10)return NextResponse.json({error:"Text is required and must be at least 10 characters long."},{status:400});
  if(text.length>MAX_HUMANIZE_CHARS)return NextResponse.json({error:`Text must be at most ${MAX_HUMANIZE_CHARS.toLocaleString()} characters long.`},{status:400});
  const tone=typeof rawTone==="string"&&rawTone.trim()?rawTone.trim().slice(0,60):"natural student tone";
@@ -134,7 +134,7 @@ export async function POST(req:Request){
  }
  // Provider variance: a bad run can ship local-rhythm text scoring 40%+.
  // Short/medium text gets fresh best-of-3 attempts until target or time.
- for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=500&&Date.now()-started<18000;extra++){
+ for(let extra=0;extra<1&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=500&&Date.now()-started<18000;extra++){
    const r=await humanizeChunk(original,tone,extra*13+5,"",2);
    if(r.ok){const sc=scoreCandidate(r.text,original);history.push(`fresh attempt ${extra+1}: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}%`);if(sc.total<bestScore.total){best=r.text;bestScore=sc;providersUsed.add(r.provider);}}
  }
