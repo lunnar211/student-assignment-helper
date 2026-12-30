@@ -50,7 +50,7 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
     const cleaned=repairDegenerate(humanRhythm(scrubCliches(text)));
     if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true,failed:0};
     const tot=scoreCandidate(cleaned,chunk).total;
-    if(cleaned.trim()&&similarity(chunk,cleaned).similarity>=25&&!/CITATION\d/i.test(cleaned)&&(!bestInvalid||tot<bestInvalid.total))bestInvalid={text:cleaned,provider,total:tot};
+    if(cleaned.trim()&&similarity(chunk,cleaned).similarity>=40&&wordCount(cleaned)/Math.max(1,wordCount(chunk))>=0.65&&wordCount(cleaned)/Math.max(1,wordCount(chunk))<=1.5&&!/CITATION\d/i.test(cleaned)&&(!bestInvalid||tot<bestInvalid.total))bestInvalid={text:cleaned,provider,total:tot};
   }
   // Failed section: retry in smaller chunks instead of keeping original.
   if(words>110){

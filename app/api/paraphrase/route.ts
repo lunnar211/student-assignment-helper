@@ -92,7 +92,7 @@ export async function POST(req: Request) {
     // Last resort: deterministic local rewrite so the pipeline never dies
     // on a rate-limit. Honestly labelled, never the unavailable message.
     const local = aggressiveRhythm(scrubCliches(text));
-    if (local && local !== text.trim()) {
+    if (local) {
       return NextResponse.json({ result: local, provider: "local-rhythm", words: wordCount(local), failedChunks: 0, chunkCount, warning: "AI providers were busy, so a local rewrite was used. Check it before submitting." });
     }
     return NextResponse.json({ error: AI_UNAVAILABLE_TEXT, provider, failedChunks, chunkCount });
