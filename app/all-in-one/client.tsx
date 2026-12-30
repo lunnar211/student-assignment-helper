@@ -143,6 +143,37 @@ async function postAiWithRetry(
   return postJson(url, body);
 }
 
+
+/** Long text: call humanize section-by-section from the browser (no 60s
+ *  server limit per section) instead of one giant call that times out. */
+async function humanizeLong(text: string, tone: string): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+  if (wordCount(text) <= 900) return postAiWithRetry("/api/humanize", { text, tone });
+  const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  const sections: string[] = []; let buf = "";
+  for (const para of paras) {
+    if (buf && wordCount(buf) + wordCount(para) > 800) { sections.push(buf); buf = ""; }
+    buf = buf ? `${buf}\n\n${para}` : para;
+  }
+  if (buf) sections.push(buf);
+  const outputs: string[] = new Array(sections.length).fill("");
+  let failedSections = 0; let provider = "fallback"; let aiScore: number | null = null; let passes = 1; let next = 0;
+  async function worker() {
+    while (next < sections.length) {
+      const i = next++;
+      const r = await postJson("/api/humanize", { text: sections[i], tone });
+      if (r.ok && r.data.provider !== "fallback" && typeof r.data.result === "string") {
+        outputs[i] = r.data.result as string; provider = String(r.data.provider);
+        if (typeof r.data.aiScore === "number") aiScore = r.data.aiScore as number;
+        if (typeof r.data.passes === "number") passes = Math.max(passes, r.data.passes as number);
+        if (typeof r.data.failedSections === "number") failedSections += r.data.failedSections as number;
+      } else { outputs[i] = sections[i]; failedSections++; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(2, sections.length) }, () => worker()));
+  if (failedSections >= sections.length) return { ok: false, data: { error: "humanize failed", provider: "fallback" } };
+  return { ok: true, data: { result: outputs.join("\n\n"), provider, aiScore, passes, chunkCount: sections.length, failedSections } };
+}
+
 function fixesFromMatches(
   matches: GrammarMatch[],
   base: string,
@@ -313,7 +344,7 @@ export default function AllInOnePage() {
       // Step 4: humanize the paraphrased text (or the original if paraphrase failed).
       updateStep(3, "running");
       const humanizeInput = paraphrased ?? loopInput;
-      const hum = await postAiWithRetry("/api/humanize", { text: humanizeInput, tone });
+      const hum = await humanizeLong(humanizeInput, tone);
       if (
         hum.ok &&
         hum.data.provider !== "fallback" &&

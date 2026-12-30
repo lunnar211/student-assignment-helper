@@ -112,7 +112,7 @@ async function tryGemini(
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature, maxOutputTokens: maxTokens },
         }),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(18000),
       },
     );
     if (!res.ok) return null;
@@ -155,7 +155,7 @@ async function tryOpenRouter(
         temperature,
         max_tokens: maxTokens,
       }),
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(18000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {

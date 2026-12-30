@@ -75,7 +75,7 @@ export async function POST(req:Request){
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Second pass only on the worst-scoring sections, inside the time budget.
- if((bestScore.e.avgAi>=30||bestScore.e.worstAi>=60)&&Date.now()-started<40000&&proseIdx.length>1){
+ if((bestScore.e.avgAi>=30||bestScore.e.worstAi>=60)&&Date.now()-started<35000&&proseIdx.length>1){
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.slice(0,Math.max(1,Math.ceil(proseIdx.length/2)));
    let n2=0;
