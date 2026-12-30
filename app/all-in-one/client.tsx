@@ -207,7 +207,7 @@ async function humanizeLong(text: string, tone: string, level = "aggressive"): P
       if (provider === "fallback" && r.provider !== "fallback") provider = r.provider;
     }
   }
-  await Promise.all(Array.from({ length: Math.min(3, sections.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(2, sections.length) }, () => worker()));
   const joined = outputs.join("\n\n");
   return { ok: provider !== "fallback", data: { result: joined, provider, aiScore: ensembleDetect(joined).avgAi, passes, chunkCount, failedSections } };
 }

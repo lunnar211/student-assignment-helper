@@ -57,7 +57,8 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
   }
   // Last resort: deterministic rhythm transform — never silently original.
   const local=humanRhythm(chunk);
-  if(local!==chunk&&validChunk(local,chunk))return{text:local,provider:"local-rhythm",ok:true,failed:0};
+  const nums=chunk.match(/\d+(?:\.\d+)?%?/g)||[]; const cites=chunk.match(/\([^)]*\d{4}[^)]*\)/g)||[];
+  if(local!==chunk&&nums.every(n=>local.includes(n))&&cites.every(c=>local.includes(c)))return{text:local,provider:"local-rhythm",ok:true,failed:0};
   return{text:chunk,provider:"fallback",ok:false,failed:1};
 }
 export async function POST(req:Request){
@@ -66,7 +67,7 @@ export async function POST(req:Request){
  const {text,tone:rawTone,level:rawLevel}=body as {text?:unknown;tone?:unknown;level?:unknown};
  const level=["light","medium","aggressive","ninja"].includes(String(rawLevel))?String(rawLevel):"aggressive";
  const targetAvg=level==="light"?30:level==="medium"?20:level==="ninja"?14:17;
- const maxPass=level==="light"?1:level==="ninja"?4:2;
+ const maxPass=level==="light"?1:level==="medium"?2:level==="ninja"?4:3;
  if(typeof text!=="string"||text.trim().length<10)return NextResponse.json({error:"Text is required and must be at least 10 characters long."},{status:400});
  if(text.length>MAX_HUMANIZE_CHARS)return NextResponse.json({error:`Text must be at most ${MAX_HUMANIZE_CHARS.toLocaleString()} characters long.`},{status:400});
  const tone=typeof rawTone==="string"&&rawTone.trim()?rawTone.trim().slice(0,60):"natural student tone";
@@ -102,7 +103,7 @@ export async function POST(req:Request){
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Extra passes on sections still scoring >=18, target avg <20.
- for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<30000;pass++){
+ for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<42000;pass++){
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.filter(bi=>ensembleDetect(outputs[bi]).avgAi>=18).slice(0,Math.max(1,Math.ceil(proseIdx.length*0.75)));
    if(!redo.length)break;
