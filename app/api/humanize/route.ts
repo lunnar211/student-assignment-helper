@@ -41,7 +41,7 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
     const good=cands.filter(c=>c.ok);
     if(good.length) return good.sort((a,b)=>scoreCandidate(a.text,chunk).total-scoreCandidate(b.text,chunk).total)[0];
   }
-  const attempts=2;
+  const attempts=1;
   let bestInvalid:{text:string;provider:string;total:number}|null=null;
   for(let attempt=0;attempt<attempts;attempt++){
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
