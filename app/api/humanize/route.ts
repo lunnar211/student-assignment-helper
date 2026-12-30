@@ -20,7 +20,7 @@ function scoreCandidate(text:string,original:string){const e=ensembleDetect(text
 function isStructureLine(p:string){const t=p.trim();return /^#{1,6}\s/.test(t)||/^\*\*[^*]+\*\*$/.test(t)||/^\|/.test(t)||(wordCount(t)<=10&&!/[.!?]$/.test(t)&&!t.includes(". "));}
 function validChunk(out:string,input:string){
   const r=wordCount(out)/Math.max(1,wordCount(input));
-  if(r<0.80||r>1.30)return false;
+  const lo=wordCount(input)<=180?0.65:0.80, hi=wordCount(input)<=180?1.50:1.30; if(r<lo||r>hi)return false;
   const nums=input.match(/\d+(?:\.\d+)?%?/g)||[]; if(nums.some(n=>!out.includes(n)))return false;
   const cites=input.match(/\([^)]*\d{4}[^)]*\)/g)||[]; if(cites.some(c=>!out.includes(c)))return false;
   if(/found this|desk last night|break from the books/i.test(out))return false;
@@ -36,12 +36,15 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
     if(good.length) return good.sort((a,b)=>scoreCandidate(a.text,chunk).total-scoreCandidate(b.text,chunk).total)[0];
   }
   const attempts=words>280?2:3;
+  let bestInvalid:{text:string;provider:string;total:number}|null=null;
   for(let attempt=0;attempt<attempts;attempt++){
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
     const {text,provider}=await generateText(prompt,{maxTokens:Math.min(1500,Math.max(500,Math.ceil(words*1.9)+250)),temperature:0.88+attempt*0.05,rotate:seed+attempt});
     if(provider==="fallback")continue;
     const cleaned=repairDegenerate(humanRhythm(scrubCliches(text)));
     if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true,failed:0};
+    const tot=scoreCandidate(cleaned,chunk).total;
+    if(cleaned.trim()&&(!bestInvalid||tot<bestInvalid.total))bestInvalid={text:cleaned,provider,total:tot};
   }
   // Failed section: retry in smaller chunks instead of keeping original.
   if(words>110){
@@ -55,6 +58,7 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
       return{text:outs.join("\n\n"),provider,ok:failed===0,failed};
     }
   }
+  if(bestInvalid&&bestInvalid.total<scoreCandidate(chunk,chunk).total)return{text:bestInvalid.text,provider:bestInvalid.provider,ok:true,failed:0};
   // Last resort: deterministic rhythm transform — never silently original.
   const local=humanRhythm(chunk);
   const nums=chunk.match(/\d+(?:\.\d+)?%?/g)||[]; const cites=chunk.match(/\([^)]*\d{4}[^)]*\)/g)||[];
@@ -94,7 +98,7 @@ export async function POST(req:Request){
  async function worker(){
    while(next<proseIdx.length){
      const bi=proseIdx[next++]; const chunk=blocks[bi].text;
-     const r=await humanizeChunk(chunk,tone,bi,"",wordCount(original)<=180&&proseIdx.length===1?3:1);
+     const r=await humanizeChunk(chunk,tone,bi,"",wordCount(original)<=180&&proseIdx.length===1?2:1);
      outputs[bi]=r.text; if(r.ok)providersUsed.add(r.provider); failedSections+=r.failed;
    }
  }
