@@ -256,11 +256,14 @@ export async function generateText(
   ];
   const start = ((opts.rotate ?? 0) % chain.length + chain.length) % chain.length;
   const ordered = [...chain.slice(start), ...chain.slice(0, start)];
-  for (const [provider, fn] of ordered) {
-    const text = await fn();
-    if (text) return { text, provider };
-  }
-
+  // Race configured providers in parallel (sequential fallback x7 timeouts
+  // exceeded Vercel 60s). First success wins; pollinations only if all fail.
+  const keyed = ordered.filter(([p])=>p!=="pollinations");
+  try {
+    return await Promise.any(keyed.map(async ([provider,fn])=>{ const text=await fn(); if(!text) throw new Error(provider); return {text,provider}; }));
+  } catch { /* all keyed failed */ }
+  const text = await tryPollinations(prompt, temperature);
+  if (text) return { text, provider: "pollinations" };
   return { text: FALLBACK_TEXT, provider: "fallback" };
 }
 
