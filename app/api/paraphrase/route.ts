@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
 import { AI_UNAVAILABLE_TEXT, generateTextChunked } from "@/lib/ai";
-import { aggressiveRhythm, repairDegenerate, scrubCliches, wordCount } from "@/lib/text";
+import { aggressiveRhythm, repairDegenerate, scrubCliches, similarity, wordCount } from "@/lib/text";
 
 export const maxDuration = 60;
 
@@ -96,6 +96,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ result: local, provider: "local-rhythm", words: wordCount(local), failedChunks: 0, chunkCount, warning: "AI providers were busy, so a local rewrite was used. Check it before submitting." });
     }
     return NextResponse.json({ error: AI_UNAVAILABLE_TEXT, provider, failedChunks, chunkCount });
+  }
+  if (similarity(text, result).similarity < 30) {
+    const local = aggressiveRhythm(scrubCliches(text));
+    return NextResponse.json({ result: local, provider: "local-rhythm", words: wordCount(local), failedChunks: 0, chunkCount, warning: "AI output did not match your text, so a local rewrite was used. Check it before submitting." });
   }
   const warning =
     failedChunks > 0
