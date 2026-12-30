@@ -351,7 +351,9 @@ export function repairDegenerate(text: string): string {
     .replace(/\beveryones\b/gi, "everyone's")
     .replace(/\btheir are\b/gi, "there are")
     .replace(/\bthere future\b/gi, "their future")
-    .replace(/\bit help\b/gi, "it helps");
+    .replace(/\bit help\b/gi, "it helps")
+    .replace(/\bi\b/g, "I")
+    .replace(/([.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase());
 }
 /** Aggressive deterministic polish: split long sentences, contractions,
  *  plain words. Used when detector score still fails after AI passes. */
@@ -365,7 +367,7 @@ export function aggressiveRhythm(text: string): string {
         if (w.length <= 13) return [part];
         let cut = -1;
         for (let i = 5; i < w.length - 4; i++) {
-          if (/[,;:]$/.test(w[i]) || /^(and|but|because|which|while)$/i.test(w[i])) { cut = i; break; }
+          if ((/[,;:]$/.test(w[i]) || /^(and|but|because|which|while)$/i.test(w[i])) && !/^(is|are|was|were|has|have|had|will|would|can|could|should)$/i.test(w[i + 1] || "")) { cut = i; break; }
         }
         if (cut < 5) return [part];
         const isConj = /^(and|but|because|which|while)$/i.test(w[cut]);
