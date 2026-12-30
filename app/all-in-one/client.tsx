@@ -30,7 +30,7 @@ import {
 } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
 import type { DetectResult, SimilarityResult } from "@/lib/text";
-import { wordCount, sentences } from "@/lib/text";
+import { wordCount, sentences, humanRhythm } from "@/lib/text";
 import { PROMPT_LIBRARY, PROMPT_CATEGORIES, searchPrompts } from "@/lib/prompts";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
@@ -145,33 +145,71 @@ async function postAiWithRetry(
 
 
 /** Long text: call humanize section-by-section from the browser (no 60s
- *  server limit per section) instead of one giant call that times out. */
+ *  server limit per section). A failed/partial section is retried in
+ *  smaller chunks (450 -> ~225 -> ~110 words) after a short delay, so
+ *  sections are not kept original. */
+function splitHalf(text: string): string[] {
+  const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  const units = paras.length > 1 ? paras : sentences(text);
+  if (units.length < 2) return [text];
+  const half = wordCount(text) / 2; const a: string[] = []; const b: string[] = []; let n = 0;
+  for (const u of units) { if (n < half) { a.push(u); n += wordCount(u); } else b.push(u); }
+  if (!a.length || !b.length) return [text];
+  const joiner = paras.length > 1 ? "\n\n" : " ";
+  return [a.join(joiner), b.join(joiner)];
+}
+async function humanizeSection(text: string, tone: string, depth = 0): Promise<{ text: string; provider: string; failed: number; passes: number; sections: number }> {
+  const r = await postJson("/api/humanize", { text, tone });
+  const failed = typeof r.data.failedSections === "number" ? (r.data.failedSections as number) : 0;
+  const passes = typeof r.data.passes === "number" ? (r.data.passes as number) : 1;
+  if (r.ok && r.data.provider !== "fallback" && typeof r.data.result === "string" && failed === 0) {
+    return { text: r.data.result as string, provider: String(r.data.provider), failed: 0, passes, sections: 1 };
+  }
+  if (depth < 3 && wordCount(text) > 110) {
+    const parts = splitHalf(text);
+    if (parts.length > 1) {
+      await new Promise((res) => setTimeout(res, 2500));
+      const outs: string[] = []; let f = 0; let provider = "fallback"; let ps = passes; let secs = 0;
+      for (const part of parts) {
+        const sub = await humanizeSection(part, tone, depth + 1);
+        outs.push(sub.text); f += sub.failed; secs += sub.sections; ps = Math.max(ps, sub.passes);
+        if (provider === "fallback" && sub.provider !== "fallback") provider = sub.provider;
+      }
+      return { text: outs.join("\n\n"), provider, failed: f, passes: ps, sections: secs };
+    }
+  }
+  if (r.ok && typeof r.data.result === "string" && (r.data.result as string).trim()) {
+    return { text: r.data.result as string, provider: String(r.data.provider ?? "fallback"), failed, passes, sections: 1 };
+  }
+  const local = humanRhythm(text);
+  return { text: local, provider: "local-rhythm", failed: local === text ? 1 : 0, passes, sections: 1 };
+}
 async function humanizeLong(text: string, tone: string): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  if (wordCount(text) <= 900) return postAiWithRetry("/api/humanize", { text, tone });
+  if (wordCount(text) <= 450) {
+    const r = await humanizeSection(text, tone);
+    return { ok: r.provider !== "fallback", data: { result: r.text, provider: r.provider, aiScore: ensembleDetect(r.text).avgAi, passes: r.passes, chunkCount: r.sections, failedSections: r.failed } };
+  }
   const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
   const sections: string[] = []; let buf = "";
   for (const para of paras) {
-    if (buf && wordCount(buf) + wordCount(para) > 700) { sections.push(buf); buf = ""; }
+    if (wordCount(para) > 450) { if (buf) { sections.push(buf); buf = ""; } sections.push(...splitHalf(para)); continue; }
+    if (buf && wordCount(buf) + wordCount(para) > 450) { sections.push(buf); buf = ""; }
     buf = buf ? `${buf}\n\n${para}` : para;
   }
   if (buf) sections.push(buf);
   const outputs: string[] = new Array(sections.length).fill("");
-  let failedSections = 0; let provider = "fallback"; let aiScore: number | null = null; let passes = 1; let next = 0;
+  let failedSections = 0; let provider = "fallback"; let passes = 1; let chunkCount = 0; let next = 0;
   async function worker() {
     while (next < sections.length) {
       const i = next++;
-      const r = await postJson("/api/humanize", { text: sections[i], tone });
-      if (r.ok && r.data.provider !== "fallback" && typeof r.data.result === "string") {
-        outputs[i] = r.data.result as string; provider = String(r.data.provider);
-        if (typeof r.data.aiScore === "number") aiScore = r.data.aiScore as number;
-        if (typeof r.data.passes === "number") passes = Math.max(passes, r.data.passes as number);
-        if (typeof r.data.failedSections === "number") failedSections += r.data.failedSections as number;
-      } else { outputs[i] = sections[i]; failedSections++; }
+      const r = await humanizeSection(sections[i], tone);
+      outputs[i] = r.text; failedSections += r.failed; chunkCount += r.sections; passes = Math.max(passes, r.passes);
+      if (provider === "fallback" && r.provider !== "fallback") provider = r.provider;
     }
   }
-  await Promise.all(Array.from({ length: Math.min(3, sections.length) }, () => worker()));
-  if (failedSections >= sections.length) return { ok: false, data: { error: "humanize failed", provider: "fallback" } };
-  return { ok: true, data: { result: outputs.join("\n\n"), provider, aiScore, passes, chunkCount: sections.length, failedSections } };
+  await Promise.all(Array.from({ length: Math.min(2, sections.length) }, () => worker()));
+  const joined = outputs.join("\n\n");
+  return { ok: provider !== "fallback", data: { result: joined, provider, aiScore: ensembleDetect(joined).avgAi, passes, chunkCount, failedSections } };
 }
 
 function fixesFromMatches(
@@ -323,7 +361,7 @@ export default function AllInOnePage() {
       const loopHistory: string[] = [];
       let best: { finalText: string; paraphrased: string | null; humanized: string | null; fixes: AppliedFix[]; aiAfter: DetectResult | null; similarity: SimilarityResult | null; verdict: LoopVerdict } | null = null;
       let loopInput = original;
-      const maxLoops = wordCount(original) > 1500 ? 2 : MAX_LOOPS;
+      const maxLoops = MAX_LOOPS;
       for (let loop = 1; loop <= maxLoops; loop++) {
       setLoopNote(loop === 1 ? `Round 1 of ${maxLoops} — steps 3-6` : `Not pass yet — loop round ${loop} of ${maxLoops}: paraphrase + humanize + fix + re-check again`);
       // Step 3: paraphrase (sequential — step 4 depends on it).

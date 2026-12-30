@@ -8,9 +8,9 @@ export const MAX_HUMANIZE_CHARS = 30000;
 const RULES = `Hard rules:
 - Keep every fact, number, name, date, citation like (University of Sunderland, 2026) and Appendix reference exactly.
 - Do not add new facts, examples, module/course/boss details or opinions not in original. Do not cut points. Similar length (±15%).
-- Sentence pattern MUST be uneven: mix 3-7 word sentences, 10-15 word sentences, and one longer 25+ word sentence per paragraph. Never three same-length sentences in a row.
+- Sentence pattern MUST be very uneven: average 11-14 words. Mix 3-7 word sentences/fragments, 9-15 word sentences, and only occasionally one 22+ word sentence. Never three same-length sentences in a row. Split every long idea.
 - Start every sentence differently. Active voice. Contractions (don't, it's, can't).
-- Simple everyday words: therefore->so, however->but, demonstrate->show, significant->big, essential->needed.
+- Simple everyday words only: therefore->so, however->but, demonstrate->show, significant->big, essential->needed, development->growth, individuals->people, approximately->about. Avoid long formal/nominalised words and passive voice. Use contractions in most paragraphs and varied punctuation (; : — ? parentheses) sparingly.
 - Personal student voice where original allows (I, my, for me). Occasional fragment/question fine.
 - Never: moreover, furthermore, additionally, in conclusion, delve, crucial, pivotal, leverage, utilize, it is important to note.
 - Only rewritten text. Keep paragraph breaks. Keep headings exactly as they are.`;
@@ -20,21 +20,38 @@ function scoreCandidate(text:string,original:string){const e=ensembleDetect(text
 function isStructureLine(p:string){const t=p.trim();return /^#{1,6}\s/.test(t)||/^\*\*[^*]+\*\*$/.test(t)||/^\|/.test(t)||(wordCount(t)<=10&&!/[.!?]$/.test(t)&&!t.includes(". "));}
 function validChunk(out:string,input:string){
   const r=wordCount(out)/Math.max(1,wordCount(input));
-  if(r<0.72||r>1.35)return false;
+  if(r<0.65||r>1.45)return false;
   const nums=input.match(/\d+(?:\.\d+)?%?/g)||[]; if(nums.some(n=>!out.includes(n)))return false;
   const cites=input.match(/\([^)]*\d{4}[^)]*\)/g)||[]; if(cites.some(c=>!out.includes(c)))return false;
   if(/found this|desk last night|break from the books/i.test(out))return false;
   return true;
 }
-async function humanizeChunk(chunk:string,tone:string,seed:number,feedback=""):Promise<{text:string;provider:string;ok:boolean}>{
-  for(let attempt=0;attempt<2;attempt++){
+async function humanizeChunk(chunk:string,tone:string,seed:number,feedback=""):Promise<{text:string;provider:string;ok:boolean;failed:number}>{
+  const words=wordCount(chunk);
+  const attempts=words>280?2:3;
+  for(let attempt=0;attempt<attempts;attempt++){
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
-    const {text,provider}=await generateText(prompt,{maxTokens:1900,temperature:0.88+attempt*0.05,rotate:seed+attempt});
+    const {text,provider}=await generateText(prompt,{maxTokens:Math.min(1500,Math.max(500,Math.ceil(words*1.9)+250)),temperature:0.88+attempt*0.05,rotate:seed+attempt});
     if(provider==="fallback")continue;
     const cleaned=humanRhythm(scrubCliches(text));
-    if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true};
+    if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true,failed:0};
   }
-  return{text:chunk,provider:"fallback",ok:false};
+  // Failed section: retry in smaller chunks instead of keeping original.
+  if(words>110){
+    const parts=splitIntoChunks(chunk,Math.max(90,Math.ceil(words/2)));
+    if(parts.length>1){
+      const outs:string[]=[]; let failed=0; let provider="fallback";
+      for(let i=0;i<parts.length;i++){
+        const r=await humanizeChunk(parts[i],tone,seed+i+3,feedback);
+        outs.push(r.text); failed+=r.failed; if(r.ok&&provider==="fallback")provider=r.provider;
+      }
+      return{text:outs.join("\n\n"),provider,ok:failed===0,failed};
+    }
+  }
+  // Last resort: deterministic rhythm transform — never silently original.
+  const local=humanRhythm(chunk);
+  if(local!==chunk&&validChunk(local,chunk))return{text:local,provider:"local-rhythm",ok:true,failed:0};
+  return{text:chunk,provider:"fallback",ok:false,failed:1};
 }
 export async function POST(req:Request){
  const limited=rateLimit(req,AI_RATE_LIMIT.limit,AI_RATE_LIMIT.windowMs); if(limited)return limited;
@@ -54,8 +71,8 @@ export async function POST(req:Request){
  const flush=()=>{if(buf.trim())blocks.push({text:buf.trim(),structure:false});buf="";};
  for(const p of paras){
    if(isStructureLine(p)){flush();blocks.push({text:p,structure:true});continue;}
-   if(wordCount(p)>900){flush();for(const c of splitIntoChunks(p,800))blocks.push({text:c,structure:false});continue;}
-   if(buf&&wordCount(buf)+wordCount(p)>850)flush();
+   if(wordCount(p)>480){flush();for(const c of splitIntoChunks(p,400))blocks.push({text:c,structure:false});continue;}
+   if(buf&&wordCount(buf)+wordCount(p)>420)flush();
    buf=buf?`${buf}\n\n${p}`:p;
  }
  flush();
@@ -67,31 +84,32 @@ export async function POST(req:Request){
    while(next<proseIdx.length){
      const bi=proseIdx[next++]; const chunk=blocks[bi].text;
      const r=await humanizeChunk(chunk,tone,bi);
-     outputs[bi]=r.text; if(r.ok)providersUsed.add(r.provider); else failedSections++;
+     outputs[bi]=r.text; if(r.ok)providersUsed.add(r.provider); failedSections+=r.failed;
    }
  }
- await Promise.all(Array.from({length:Math.min(3,proseIdx.length||1)},()=>worker()));
+ await Promise.all(Array.from({length:Math.min(2,proseIdx.length||1)},()=>worker()));
  let passes=1;
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
- // Second pass only on the worst-scoring sections, inside the time budget.
- if((bestScore.e.avgAi>=30||bestScore.e.worstAi>=60)&&Date.now()-started<22000&&proseIdx.length>1){
+ // Extra passes on sections still scoring >=18, target avg <20.
+ for(let pass=2;pass<=3&&(bestScore.e.avgAi>=20||bestScore.e.worstAi>=45)&&Date.now()-started<40000;pass++){
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
-   const redo=ranked.slice(0,Math.max(1,Math.ceil(proseIdx.length/2)));
+   const redo=ranked.filter(bi=>ensembleDetect(outputs[bi]).avgAi>=18).slice(0,Math.max(1,Math.ceil(proseIdx.length*0.75)));
+   if(!redo.length)break;
    let n2=0;
    async function worker2(){
      while(n2<redo.length){
-       const bi=redo[n2++]; const cur=outputs[bi];
-       const fb=`\nDetector feedback: still reads AI-like. Much more uneven sentences (some 3-5 words), simpler words, more contractions and personal voice, different starters.`;
-       const r=await humanizeChunk(cur,tone,bi+1,fb);
-       if(r.ok&&scoreCandidate(r.text,blocks[bi].text).total<scoreCandidate(cur,blocks[bi].text).total){outputs[bi]=r.text;providersUsed.add(r.provider);}
+       const bi=redo[n2++]; const cur=outputs[bi]; const curScore=scoreCandidate(cur,blocks[bi].text);
+       const fb=`\nDetector feedback: still ${curScore.e.avgAi}% AI-like (worst ${curScore.e.worstAi}%). Rewrite much more unevenly: several 3-6 word sentences, average 11-13 words, simpler short words, contractions, I/my voice, different starters, no formal connectors, no passive/nominalised phrasing.`;
+       const r=await humanizeChunk(cur,tone,bi+pass,fb);
+       if(r.ok&&scoreCandidate(r.text,blocks[bi].text).total<curScore.total){outputs[bi]=r.text;providersUsed.add(r.provider);}
      }
    }
-   await Promise.all(Array.from({length:Math.min(3,redo.length)},()=>worker2()));
-   passes=2;
+   await Promise.all(Array.from({length:Math.min(2,redo.length)},()=>worker2()));
+   passes=pass;
    const joined=outputs.join("\n\n"); const sc=scoreCandidate(joined,original);
-   history.push(`pass 2 worst sections: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}% sim ${sc.sim}%`);
-   if(sc.total<bestScore.total){best=joined;bestScore=sc;}
+   history.push(`pass ${pass} worst sections: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}% sim ${sc.sim}%`);
+   if(sc.total<bestScore.total){best=joined;bestScore=sc;}else break;
  }
  if(proseIdx.length>0&&failedSections>=proseIdx.length){
    return NextResponse.json({error: AI_UNAVAILABLE_TEXT,provider:"fallback",aiScore:null,passes:0,failedSections,chunkCount:proseIdx.length,ensembleBefore:before,providers:providerStatus()});

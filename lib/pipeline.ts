@@ -8,8 +8,8 @@ import { applyToBlocks, blocksFromText, type FormatInfo } from "./format";
  * Sapling signals — not those sites, no pass guarantee anywhere else.
  */
 export const MAX_LOOPS = 3;
-export const PASS_AVG_AI = 30;      // ensemble average must read human
-export const PASS_WORST_AI = 60;    // no single method may strongly flag
+export const PASS_AVG_AI = 20;      // ensemble average must read human
+export const PASS_WORST_AI = 50;    // no single method may strongly flag
 export const PASS_SIMILARITY = 70;  // final vs original overlap ceiling %
 
 export interface FormatCheck { ok: boolean; detail: string; headings: number; tables: number; lists: number; paragraphs: number; }

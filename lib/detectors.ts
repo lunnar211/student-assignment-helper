@@ -28,6 +28,12 @@ export function ensembleDetect(text: string): EnsembleResult {
   const contractions = (text.match(/\b\w+'(t|s|re|ve|ll|d|m)\b/gi)||[]).length;
   const starters = sents.map(s=>tokenize(s)[0]).filter(Boolean);
   const starterDiv = starters.length ? new Set(starters).size/starters.length : 1;
+  const starterCounts = new Map<string,number>(); starters.forEach(w=>starterCounts.set(w,(starterCounts.get(w)||0)+1));
+  const topStarterShare = starters.length ? Math.max(...starterCounts.values())/starters.length : 0;
+  // Type-token ratio falls naturally as text gets longer (Heaps' law):
+  // compare against a length-adjusted expectation, not a fixed 0.5.
+  const expectedTtr = words.length>2000?0.26:words.length>1000?0.32:words.length>400?0.42:0.52;
+  const ttrDeficit = Math.max(0, expectedTtr - ttr);
   const punctDiv = new Set(text.match(/[,;:!?—–()-]/g)||[]).size;
   const base = detectAI(text);
   const formalWords = "therefore however furthermore moreover consequently nevertheless regarding concerning approximately demonstrate demonstrates indicate indicates significant significantly various numerous essential crucial pivotal comprehensive furthermore additionally overall particularly specifically effectively efficiently furthermore initial currently previously subsequently ultimately regarding".split(" ");
@@ -48,12 +54,12 @@ export function ensembleDetect(text: string): EnsembleResult {
   const repeatedPer100 = per100(base.stats.repeatedTrigrams);
 
   const methods: MethodScore[] = [
-    { id:"burstiness", name:"Burstiness check", styleOf:"ZeroGPT-style signal", aiScore: clamp(38 + uniformPenalty + (avg>20?22:avg>16?12:0) + formalRatio*220 - contractionRate*6), humanScore:0, signal:`Sentence variation ${(burst*100).toFixed(0)}%, avg ${avg.toFixed(0)} words, formal words ${(formalRatio*100).toFixed(1)}%` },
-    { id:"perplexity", name:"Perplexity proxy", styleOf:"GPTZero-style signal", aiScore: clamp(24 + commonRatio*62 - Math.min(ttr,0.5)*22 + longRatio*80 + uniformPenalty*0.7), humanScore:0, signal:`Predictable words ${(commonRatio*100).toFixed(0)}%, long words ${(longRatio*100).toFixed(0)}%, variety ${(ttr*100).toFixed(0)}%` },
-    { id:"phrases", name:"Stock-phrase check", styleOf:"Copyleaks-style signal", aiScore: clamp(16 + base.stats.aiPhraseHits.length*11 + Math.min(repeatedPer100*4,18) + Math.min(formalPer100*7,30)), humanScore:0, signal: base.stats.aiPhraseHits.length?`AI phrases: ${base.stats.aiPhraseHits.slice(0,4).join(", ")}`:`${formalHits} formal connector words` },
-    { id:"rhythm", name:"Rhythm & starters", styleOf:"QuillBot-style signal", aiScore: clamp(60 - starterDiv*26 - Math.min(punctDiv,6)*3 + uniformPenalty + (avg>20?14:0)), humanScore:0, signal:`Starters ${(starterDiv*100).toFixed(0)}% different, ${punctDiv} punctuation types, avg ${avg.toFixed(0)} words` },
-    { id:"voice", name:"Natural voice check", styleOf:"JustDone-style signal", aiScore: clamp(56 - contractionRate*9 - firstPersonRate*7 + (avg>18?18:avg>14?8:-8) + formalRatio*180), humanScore:0, signal:`${contractions} contractions, ${firstPerson} personal words, avg sentence ${avg.toFixed(0)} words` },
-    { id:"academic", name:"Academic-formality check", styleOf:"Solvely/Turnitin-style signal", aiScore: clamp(30 + longRatio*130 + nominal/Math.max(1,sents.length)*7 + Math.min(passivePerSent*26,20) + formalRatio*160 - contractionRate*7), humanScore:0, signal:`${nominal} nominalisations, ${passive} passive forms, long words ${(longRatio*100).toFixed(0)}%` },
+    { id:"burstiness", name:"Burstiness check", styleOf:"ZeroGPT-style signal", aiScore: clamp(30 + uniformPenalty + (avg>20?22:avg>16?12:avg>14?5:-6) + formalRatio*220 - contractionRate*5), humanScore:0, signal:`Sentence variation ${(burst*100).toFixed(0)}%, avg ${avg.toFixed(0)} words, formal words ${(formalRatio*100).toFixed(1)}%` },
+    { id:"perplexity", name:"Perplexity proxy", styleOf:"GPTZero-style signal", aiScore: clamp(16 + Math.max(0,commonRatio-0.40)*110 + ttrDeficit*90 + Math.max(0,longRatio-0.06)*160 + uniformPenalty*0.6), humanScore:0, signal:`Predictable words ${(commonRatio*100).toFixed(0)}%, long words ${(longRatio*100).toFixed(0)}%, variety ${(ttr*100).toFixed(0)}% (expected ~${(expectedTtr*100).toFixed(0)}% at this length)` },
+    { id:"phrases", name:"Stock-phrase check", styleOf:"Copyleaks-style signal", aiScore: clamp(10 + base.stats.aiPhraseHits.length*11 + Math.min(repeatedPer100*4,18) + Math.min(formalPer100*7,30)), humanScore:0, signal: base.stats.aiPhraseHits.length?`AI phrases: ${base.stats.aiPhraseHits.slice(0,4).join(", ")}`:`${formalHits} formal connector words` },
+    { id:"rhythm", name:"Rhythm & starters", styleOf:"QuillBot-style signal", aiScore: clamp(14 + Math.max(0,topStarterShare-0.10)*130 - Math.min(punctDiv,6)*2 + uniformPenalty + (avg>20?14:avg>16?6:0)), humanScore:0, signal:`Top starter ${(topStarterShare*100).toFixed(0)}% of sentences, starters ${(starterDiv*100).toFixed(0)}% different, ${punctDiv} punctuation types, avg ${avg.toFixed(0)} words` },
+    { id:"voice", name:"Natural voice check", styleOf:"JustDone-style signal", aiScore: clamp(40 - contractionRate*8 - firstPersonRate*6 + (avg>18?18:avg>14?8:-8) + formalRatio*180), humanScore:0, signal:`${contractions} contractions, ${firstPerson} personal words, avg sentence ${avg.toFixed(0)} words` },
+    { id:"academic", name:"Academic-formality check", styleOf:"Solvely/Turnitin-style signal", aiScore: clamp(16 + Math.max(0,longRatio-0.06)*170 + Math.max(0,nominal/Math.max(1,sents.length)-0.7)*10 + Math.min(passivePerSent*26,20) + formalRatio*160 - contractionRate*6), humanScore:0, signal:`${nominal} nominalisations, ${passive} passive forms, long words ${(longRatio*100).toFixed(0)}%` },
     { id:"combined", name:"Combined heuristic", styleOf:"Our original detector", aiScore: clamp(base.score + formalRatio*120 + (avg>20?12:0) - contractionRate*4), humanScore:0, signal: base.verdict },
   ];
   methods.forEach(m=>m.humanScore=100-m.aiScore);

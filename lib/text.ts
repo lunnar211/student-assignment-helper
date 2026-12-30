@@ -140,8 +140,9 @@ export function detectAI(text: string): DetectResult {
   else if (avgLen > 22) { score += 6; reasons.push(`Average sentence is ${avgLen.toFixed(0)} words — slightly long and even.`); }
 
   // 3. Repeated phrases. Up to +20.
-  if (repeatedTrigrams >= 4) { score += 20; reasons.push(`Found ${repeatedTrigrams} repeated 3-word phrases — AI text often reuses the same phrasing.`); }
-  else if (repeatedTrigrams >= 2) { score += 10; reasons.push(`Found ${repeatedTrigrams} repeated 3-word phrases.`); }
+  const repeatedRate = words.length ? repeatedTrigrams / words.length * 100 : 0;
+  if (repeatedRate >= 2.2) { score += 20; reasons.push(`Found ${repeatedTrigrams} repeated 3-word phrases — AI text often reuses the same phrasing.`); }
+  else if (repeatedRate >= 1.1) { score += 10; reasons.push(`Found ${repeatedTrigrams} repeated 3-word phrases.`); }
   else if (words.length > 60) { reasons.push("No repeated phrases found — good, that looks human."); }
 
   // 4. Stock AI phrases. Up to +24.
@@ -357,12 +358,20 @@ export function humanRhythm(text: string): string {
     .replace(/\bit is\b/gi,"it's").replace(/\bthat is\b/gi,"that's")
     .replace(/\bthere is\b/gi,"there's").replace(/\byou are\b/gi,"you're")
     .replace(/\bwe are\b/gi,"we're").replace(/\bthey are\b/gi,"they're")
-    .replace(/\bwill not\b/gi,"won't").replace(/\bshould not\b/gi,"shouldn't");
+    .replace(/\bwill not\b/gi,"won't").replace(/\bshould not\b/gi,"shouldn't")
+    .replace(/\bindividuals\b/gi,"people").replace(/\bdevelopment\b/gi,"growth")
+    .replace(/\bcomprehensive\b/gi,"full").replace(/\beffectively\b/gi,"well")
+    .replace(/\bparticularly\b/gi,"especially").replace(/\bspecifically\b/gi,"in particular")
+    .replace(/\boverall\b/gi,"").replace(/\badditionally\b/gi,"also")
+    .replace(/\bfurthermore\b/gi,"also").replace(/\bmoreover\b/gi,"also")
+    .replace(/\bconsequently\b/gi,"so").replace(/\bnevertheless\b/gi,"still")
+    .replace(/\bapproximately\b/gi,"about").replace(/\bsufficient\b/gi,"enough")
+    .replace(/\bopposite goals\b/gi,"different goals");
   const paras = out.split(/\n\s*\n/).map(p=>{
     let sents = sentences(p);
     // split sentences >26 words at a comma/and into short+long (burstiness)
     sents = sents.flatMap(s=>{
-      const w=s.split(/\s+/); if(w.length<=20) return [s];
+      const w=s.split(/\s+/); if(w.length<=17) return [s];
       const mid=Math.floor(w.length/2);
       let cut=-1; for(let i=mid-6;i<Math.min(w.length-5,mid+8);i++){ if(/,$/.test(w[i])||w[i]==="and"||w[i]==="but"){cut=i;break;} }
       if(cut<5) return [s];
