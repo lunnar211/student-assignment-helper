@@ -76,9 +76,9 @@ export async function POST(req: Request) {
 
   const { text: result, provider, failedChunks, chunkCount } = await generateTextChunked(
     (chunk) =>
-      `Rewrite the following text in ${TONE_GUIDANCE[tone as Tone]}. Rebuild each sentence with different words and a different structure — do not keep sentences as they are. ${lengthRule} Output only the rewritten text.\n\n${chunk}`,
+      `Rewrite the following text in ${TONE_GUIDANCE[tone as Tone]}. Rebuild each sentence with different words and a different structure — do not keep sentences as they are. ${lengthRule} Keep approximately the same word count (±10%), do not summarize or cut points. Output only the rewritten text.\n\n${chunk}`,
     text,
-    { maxTokens: 3000, concurrency: 2 },
+    { maxTokens: 1600, concurrency: 2, maxWords: 450 },
   );
 
   // Total AI failure must reach the page as an error, never as a
