@@ -353,7 +353,8 @@ export function repairDegenerate(text: string): string {
     .replace(/\bthere future\b/gi, "their future")
     .replace(/\bit help\b/gi, "it helps")
     .replace(/\bi\b/g, "I")
-    .replace(/([.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase());
+    .replace(/([.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase())
+    .replace(/^\s*([a-z])/, (_m, c) => c.toUpperCase());
 }
 /** Aggressive deterministic polish: split long sentences, contractions,
  *  plain words. Used when detector score still fails after AI passes. */
