@@ -374,7 +374,14 @@ export function humanRhythm(text: string): string {
     .replace(/\bfurthermore\b/gi,"also").replace(/\bmoreover\b/gi,"also")
     .replace(/\bconsequently\b/gi,"so").replace(/\bnevertheless\b/gi,"still")
     .replace(/\bapproximately\b/gi,"about").replace(/\bsufficient\b/gi,"enough")
-    .replace(/\bopposite goals\b/gi,"different goals");
+    .replace(/\bopposite goals\b/gi,"different goals")
+    .replace(/\bconcerning\b/gi,"about").replace(/\bnevertheless\b/gi,"still")
+    .replace(/\bconsequently\b/gi,"so").replace(/\badditionally\b/gi,"also")
+    .replace(/\befficiently\b/gi,"well").replace(/\bsubsequently\b/gi,"later")
+    .replace(/\bultimately\b/gi,"in the end").replace(/\bpreviously\b/gi,"before")
+    .replace(/\bcurrently\b/gi,"now").replace(/\binitially\b/gi,"at first")
+    .replace(/\bessential\b/gi,"needed").replace(/\bvarious\b/gi,"different")
+    .replace(/\bnumerous\b/gi,"many").replace(/\bregarding\b/gi,"about");
   const paras = out.split(/\n\s*\n/).map(p=>{
     let sents = sentences(p);
     // split sentences >26 words at a comma/and into short+long (burstiness)
@@ -388,6 +395,15 @@ export function humanRhythm(text: string): string {
       b=b.charAt(0).toUpperCase()+b.slice(1); if(!/[.!?]$/.test(b)) b+=".";
       return [a,b];
     });
+    if(sents.length>=6){
+      const shaped:string[]=[];
+      for(let i=0;i<sents.length;i++){
+        if(i%5===4&&i+1<sents.length&&sents[i].split(/\s+/).length<=14&&sents[i+1].split(/\s+/).length<=14){
+          shaped.push(`${sents[i].replace(/[.!?]$/,"")}; ${sents[i+1].charAt(0).toLowerCase()+sents[i+1].slice(1)}`); i++;
+        } else shaped.push(sents[i]);
+      }
+      sents=shaped;
+    }
     // if still uniform, merge two short neighbours once
     if(sents.length>=4){
       const lens=sents.map(s=>s.split(/\s+/).length);
