@@ -34,6 +34,7 @@ import { wordCount } from "@/lib/text";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
 import { ensembleDetect, DETECTOR_RESEARCH } from "@/lib/detectors";
+import { evaluateLoop, loopScore, MAX_LOOPS, type LoopVerdict } from "@/lib/pipeline";
 import { applyToBlocks, blocksFromText, blocksToHtml, blocksToMd, blocksToRtf, DOWNLOAD_FORMATS, makePdf, type FormatInfo } from "@/lib/format";
 
 const MAX_CHARS = 30000;
@@ -92,6 +93,9 @@ interface AllInOneResult {
   grammarBeforeCount: number;
   fixes: AppliedFix[];
   similarity: SimilarityResult | null;
+  loops: number;
+  verdict: LoopVerdict | null;
+  loopHistory: string[];
 }
 
 async function postJson(
@@ -174,6 +178,7 @@ export default function AllInOnePage() {
   const [downloading, setDownloading] = useState(false);
   const [showParaphrased, setShowParaphrased] = useState(false);
   const [showHumanized, setShowHumanized] = useState(false);
+  const [loopNote, setLoopNote] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const updateStep = (index: number, status: StepStatus, note = "") => {
@@ -276,9 +281,18 @@ export default function AllInOnePage() {
         updateStep(1, "failed", "couldn't run this step");
       }
 
+      // Steps 3-6 LOOP: paraphrase -> humanize -> grammar fix -> similarity +
+      // AI re-check + all-detector compare + original-format check.
+      // Not pass -> loop back automatically (max MAX_LOOPS), keep best round.
+      let verdict: LoopVerdict | null = null;
+      const loopHistory: string[] = [];
+      let best: { finalText: string; paraphrased: string | null; humanized: string | null; fixes: AppliedFix[]; aiAfter: DetectResult | null; similarity: SimilarityResult | null; verdict: LoopVerdict } | null = null;
+      let loopInput = original;
+      for (let loop = 1; loop <= MAX_LOOPS; loop++) {
+      setLoopNote(loop === 1 ? `Round 1 of ${MAX_LOOPS} — steps 3-6` : `Not pass yet — loop round ${loop} of ${MAX_LOOPS}: paraphrase + humanize + fix + re-check again`);
       // Step 3: paraphrase (sequential — step 4 depends on it).
-      updateStep(2, "running");
-      const para = await postAiWithRetry("/api/paraphrase", { text: original, tone: "standard" });
+      updateStep(2, "running", `Round ${loop}: rewriting`);
+      const para = await postAiWithRetry("/api/paraphrase", { text: loopInput, tone: "standard" });
       if (
         para.ok &&
         para.data.provider !== "fallback" &&
@@ -293,7 +307,7 @@ export default function AllInOnePage() {
 
       // Step 4: humanize the paraphrased text (or the original if paraphrase failed).
       updateStep(3, "running");
-      const humanizeInput = paraphrased ?? original;
+      const humanizeInput = paraphrased ?? loopInput;
       const hum = await postAiWithRetry("/api/humanize", { text: humanizeInput });
       if (
         hum.ok &&
@@ -321,7 +335,7 @@ export default function AllInOnePage() {
 
       // Step 5: grammar-check the final text and auto-apply every correction.
       updateStep(4, "running");
-      const base = humanized ?? paraphrased ?? original;
+      const base = humanized ?? paraphrased ?? loopInput;
       const grammarFinal = await postJson("/api/grammar", { text: base });
       if (
         grammarFinal.ok &&
@@ -374,7 +388,17 @@ export default function AllInOnePage() {
         updateStep(5, "failed", "couldn't run this step");
       }
 
+      verdict = evaluateLoop(finalText, similarity?.similarity ?? null, formatInfo);
+      loopHistory.push(`Round ${loop}: avg ${verdict.ensemble.avgAi}% AI · worst ${verdict.ensemble.worstAi}% · similarity ${similarity?.similarity ?? "?"}% · format ${verdict.format.ok ? "preserved ✓" : "mismatch ✗"} — ${verdict.pass ? "PASS ✓" : "not pass: " + verdict.reasons.join("; ")}`);
+      if (!best || loopScore(verdict) < loopScore(best.verdict)) best = { finalText, paraphrased, humanized, fixes, aiAfter, similarity, verdict };
+      updateStep(5, verdict.pass ? "done" : "failed", loopHistory[loopHistory.length - 1]);
+      if (verdict.pass || loop === MAX_LOOPS) break;
+      loopInput = finalText; paraphrased = null; humanized = null; fixes = []; aiAfter = null; similarity = null;
+      }
+      if (best) { finalText = best.finalText; paraphrased = best.paraphrased; humanized = best.humanized; fixes = best.fixes; aiAfter = best.aiAfter; similarity = best.similarity; verdict = best.verdict; }
+      setLoopNote(verdict?.pass ? `PASS ✓ in ${loopHistory.length} round${loopHistory.length===1?"":"s"} — all detectors compared + format preserved` : `Max ${MAX_LOOPS} loops done — best round kept. Still: ${verdict?.reasons.join("; ") ?? ""}. Add your own words for best result.`);
       setResult({
+        loops: loopHistory.length, verdict, loopHistory,
         original,
         finalText,
         aiBefore,
@@ -635,6 +659,7 @@ export default function AllInOnePage() {
         </motion.div>
       )}
 
+      {loopNote && <div className="card mt-4 p-4 text-sm font-semibold text-slate-800">🔁 {loopNote}</div>}
       {running && <LoadingSkeleton lines={5} />}
       {error && <ErrorBanner message={error} />}
 
@@ -788,6 +813,7 @@ export default function AllInOnePage() {
             </div>
 
             
+            {result.verdict && <div className="card mt-5 p-5"><h3 className="text-sm font-semibold">{result.verdict.pass ? "✅ Loop PASS" : "⚠️ Loop finished — best round kept"} · {result.loops} round{result.loops===1?"":"s"}</h3><ul className="mt-2 space-y-1 text-xs text-slate-600">{result.loopHistory.map((h,i)=><li key={i}>{h}</li>)}</ul><p className="mt-2 text-xs">{result.verdict.format.detail}</p>{!result.verdict.pass && <p className="mt-1 text-xs text-rose-600">Still: {result.verdict.reasons.join("; ")} — no detector pass is guaranteed; adding your own words helps most.</p>}</div>}
             {/* Multi-detector comparison */}
             <div className="card mt-5 p-5 sm:p-6 overflow-x-auto">
               <h3 className="text-sm font-semibold text-slate-900">How humanized? 6 detector methods compared</h3>
