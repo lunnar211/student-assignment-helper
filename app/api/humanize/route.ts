@@ -27,7 +27,7 @@ export async function POST(req:Request){
  let best=original; let bestScore=scoreCandidate(original,original); let provider="fallback"; let passes=0; const history:string[]=[]; let current=original;
  const started=Date.now(); for(let pass=1;pass<=3;pass++){ if(pass>1&&Date.now()-started>35000)break;
   const feedback=pass>1?`\nDetector feedback: ${bestScore.e.methods.filter(m=>m.aiScore>=40).map(m=>`${m.name} ${m.aiScore}% (${m.signal})`).join("; ")}. More uneven sentences, simpler words, more personal.`:"";
-  const candidates=await generateCandidates(PROMPTS.map(p=>p(tone)+current+feedback),{maxTokens:3500,temperature:0.88});
+  const candidates=await generateCandidates(PROMPTS.map(p=>p(tone)+current+feedback),{maxTokens:1600,temperature:0.88});
   if(!candidates.length){ if(pass<2&&Date.now()-started<25000){await new Promise(r=>setTimeout(r,3000)); continue;} break; } passes=pass; let improved=false;
   for(const c of candidates){const cleaned=humanRhythm(scrubCliches(c.text)); if(wordCount(cleaned)<wordCount(original)*0.6)continue; const nums=original.match(/\d+(?:\.\d+)?%?/g)||[]; if(nums.some(n=>!cleaned.includes(n)))continue; const cites=original.match(/\([^)]*\d{4}[^)]*\)/g)||[]; if(cites.some(c=>!cleaned.includes(c)))continue; if(/found this|desk last night|break from the books/i.test(cleaned))continue; const sc=scoreCandidate(cleaned,original); if(sc.sim>78)continue; history.push(`pass ${pass} via ${c.provider}: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}% sim ${sc.sim}%`); if(sc.total<bestScore.total){best=cleaned;bestScore=sc;provider=c.provider;improved=true;}}
   current=best; if(bestScore.e.avgAi<28&&bestScore.e.worstAi<55)break; if(!improved&&pass>=2)break;

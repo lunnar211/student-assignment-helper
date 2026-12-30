@@ -57,7 +57,7 @@ async function tryGroq(
           Authorization: `Bearer ${groqKey}`,
         },
         body: JSON.stringify({
-          model: "llama-3.3-70b-versatile",
+          model: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b",
           messages: [
             {
               role: "system",
@@ -100,7 +100,7 @@ async function tryGemini(
 ): Promise<string | null> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
-  const model = process.env.GEMINI_MODEL ?? "gemini-3.8-flash";
+  const model = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -112,7 +112,7 @@ async function tryGemini(
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature, maxOutputTokens: maxTokens },
         }),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(25000),
       },
     );
     if (!res.ok) return null;
@@ -155,7 +155,7 @@ async function tryOpenRouter(
         temperature,
         max_tokens: maxTokens,
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(25000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -175,13 +175,13 @@ async function tryOpenAICompat(url:string,key:string|undefined,model:string,prom
   if(!key) return null;
   try{ const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},
     body:JSON.stringify({model,messages:[{role:"system",content:SYSTEM_PROMPT},{role:"user",content:prompt}],temperature,max_tokens:maxTokens}),
-    signal:AbortSignal.timeout(15000)});
+    signal:AbortSignal.timeout(25000)});
     if(!res.ok) return null;
     const d=await res.json() as {choices?:{message?:{content?:string}}[]};
     return d.choices?.[0]?.message?.content?.trim()||null;
   }catch{return null;}
 }
-const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct",p,m,t);
+const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",p,m,t);
 const tryHuggingFace=(p:string,m:number,t:number)=>tryOpenAICompat("https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct",p,m,t);
 const tryCloudflare=(p:string,m:number,t:number)=>process.env.CLOUDFLARE_ACCOUNT_ID?tryOpenAICompat(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`,process.env.CLOUDFLARE_API_TOKEN,process.env.CLOUDFLARE_MODEL??"@cf/meta/llama-3.3-70b-instruct-fp8-fast",p,m,t):Promise.resolve(null);
 export function configuredProviders():string[]{return ["GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","NVIDIA_API_KEY","HF_TOKEN","CLOUDFLARE_API_TOKEN"].filter(k=>!!process.env[k]);}
@@ -355,20 +355,20 @@ export function providerStatus(){return {configured:configuredProviders(),chain:
 /** Safe diagnostics: status codes only, never key values. */
 export async function pingProviders(){
   const tests:[string,string,string|undefined,string][]=[
-    ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"llama-3.3-70b-versatile"],
+    ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"openai/gpt-oss-120b"],
     ["openrouter","https://openrouter.ai/api/v1/chat/completions",process.env.OPENROUTER_API_KEY,"openrouter/free"],
-    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct"],
+    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"],
     ["huggingface","https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct"],
   ];
   const out:Record<string,unknown>={};
   await Promise.all(tests.map(async([name,url,key,model])=>{
     if(!key){out[name]="no-key";return;}
     const t=Date.now();
-    try{const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},body:JSON.stringify({model,messages:[{role:"user",content:"Say OK"}],max_tokens:5}),signal:AbortSignal.timeout(15000)});
+    try{const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},body:JSON.stringify({model,messages:[{role:"user",content:"Say OK"}],max_tokens:5}),signal:AbortSignal.timeout(25000)});
       out[name]={status:r.status,ms:Date.now()-t,body:(await r.text()).slice(0,180)};}catch(e){out[name]={error:String(e).slice(0,120),ms:Date.now()-t};}
   }));
   // Gemini separately
-  const gk=process.env.GEMINI_API_KEY; const model=process.env.GEMINI_MODEL??"gemini-3.8-flash";
-  if(!gk) out.gemini="no-key"; else {const t=Date.now(); try{const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":gk},body:JSON.stringify({contents:[{parts:[{text:"Say OK"}]}],generationConfig:{maxOutputTokens:5}}),signal:AbortSignal.timeout(15000)}); out.gemini={model,status:r.status,ms:Date.now()-t,body:(await r.text()).slice(0,180)};}catch(e){out.gemini={error:String(e).slice(0,120)};}}
+  const gk=process.env.GEMINI_API_KEY; const model=process.env.GEMINI_MODEL??"gemini-2.5-flash";
+  if(!gk) out.gemini="no-key"; else {const t=Date.now(); try{const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":gk},body:JSON.stringify({contents:[{parts:[{text:"Say OK"}]}],generationConfig:{maxOutputTokens:5}}),signal:AbortSignal.timeout(25000)}); out.gemini={model,status:r.status,ms:Date.now()-t,body:(await r.text()).slice(0,180)};}catch(e){out.gemini={error:String(e).slice(0,120)};}}
   return out;
 }
