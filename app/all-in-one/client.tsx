@@ -292,8 +292,9 @@ export default function AllInOnePage() {
       const loopHistory: string[] = [];
       let best: { finalText: string; paraphrased: string | null; humanized: string | null; fixes: AppliedFix[]; aiAfter: DetectResult | null; similarity: SimilarityResult | null; verdict: LoopVerdict } | null = null;
       let loopInput = original;
-      for (let loop = 1; loop <= MAX_LOOPS; loop++) {
-      setLoopNote(loop === 1 ? `Round 1 of ${MAX_LOOPS} — steps 3-6` : `Not pass yet — loop round ${loop} of ${MAX_LOOPS}: paraphrase + humanize + fix + re-check again`);
+      const maxLoops = wordCount(original) > 1500 ? 2 : MAX_LOOPS;
+      for (let loop = 1; loop <= maxLoops; loop++) {
+      setLoopNote(loop === 1 ? `Round 1 of ${maxLoops} — steps 3-6` : `Not pass yet — loop round ${loop} of ${maxLoops}: paraphrase + humanize + fix + re-check again`);
       // Step 3: paraphrase (sequential — step 4 depends on it).
       updateStep(2, "running", `Round ${loop}: rewriting`);
       const para = await postAiWithRetry("/api/paraphrase", { text: loopInput, tone });
@@ -324,12 +325,12 @@ export default function AllInOnePage() {
           typeof hum.data.aiScore === "number" ? (hum.data.aiScore as number) : null;
         const passes =
           typeof hum.data.passes === "number" ? (hum.data.passes as number) : 1;
+        const failedSections = typeof hum.data.failedSections === "number" ? (hum.data.failedSections as number) : 0;
+        const chunkCount = typeof hum.data.chunkCount === "number" ? (hum.data.chunkCount as number) : 0;
         updateStep(
           3,
-          "done",
-          aiScore !== null
-            ? `${wordCount(humanized)} words, natural rhythm · AI score now ${aiScore}% after ${passes} pass${passes === 1 ? "" : "es"}`
-            : `${wordCount(humanized)} words, natural rhythm`,
+          failedSections > 0 ? "failed" : "done",
+          `${wordCount(humanized)} words in ${chunkCount} sections${aiScore !== null ? ` · AI score now ${aiScore}% after ${passes} pass${passes === 1 ? "" : "es"}` : ""}${failedSections > 0 ? ` · ${failedSections} section(s) kept original — check them` : ""}`,
         );
       } else {
         // Humanize failed — the pipeline still continues with the paraphrased
@@ -396,11 +397,12 @@ export default function AllInOnePage() {
       loopHistory.push(`Round ${loop}: avg ${verdict.ensemble.avgAi}% AI · worst ${verdict.ensemble.worstAi}% · similarity ${similarity?.similarity ?? "?"}% · format ${verdict.format.ok ? "preserved ✓" : "mismatch ✗"} — ${verdict.pass ? "PASS ✓" : "not pass: " + verdict.reasons.join("; ")}`);
       if (!best || loopScore(verdict) < loopScore(best.verdict)) best = { finalText, paraphrased, humanized, fixes, aiAfter, similarity, verdict };
       updateStep(5, verdict.pass ? "done" : "failed", loopHistory[loopHistory.length - 1]);
-      if (verdict.pass || loop === MAX_LOOPS) break;
+      if (verdict.pass || loop === maxLoops) break;
+      if (best && loopScore(verdict) > loopScore(best.verdict) + 12) break; // worsening — keep best, stop burning time
       loopInput = finalText; paraphrased = null; humanized = null; fixes = []; aiAfter = null; similarity = null;
       }
       if (best) { finalText = best.finalText; paraphrased = best.paraphrased; humanized = best.humanized; fixes = best.fixes; aiAfter = best.aiAfter; similarity = best.similarity; verdict = best.verdict; }
-      setLoopNote(verdict?.pass ? `PASS ✓ in ${loopHistory.length} round${loopHistory.length===1?"":"s"} — all detectors compared + format preserved` : `Max ${MAX_LOOPS} loops done — best round kept. Still: ${verdict?.reasons.join("; ") ?? ""}. Add your own words for best result.`);
+      setLoopNote(verdict?.pass ? `PASS ✓ in ${loopHistory.length} round${loopHistory.length===1?"":"s"} — all detectors compared + format preserved` : `Loops done — best round kept. Still: ${verdict?.reasons.join("; ") ?? ""}. Add your own words for best result.`);
       setResult({
         loops: loopHistory.length, verdict, loopHistory,
         original,

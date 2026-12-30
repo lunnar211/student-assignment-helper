@@ -38,15 +38,23 @@ export function ensembleDetect(text: string): EnsembleResult {
   const passive = (text.match(/\b(is|are|was|were|be|been|being)\s+\w+(ed|en)\b/gi)||[]).length;
   const nominal = words.filter(w=>/(tion|sion|ment|ness|ity|ance|ence)$/.test(w)).length;
   const uniformPenalty = burst<0.3?26:burst<0.45?16:burst<0.6?6:0;
+  // Rates, not raw counts — raw counts made every long text hit 98% on the
+  // worst method (formalHits*4, passive*3) however human it read.
+  const per100 = (n:number)=>words.length?n/words.length*100:0;
+  const contractionRate = Math.min(per100(contractions),3);
+  const firstPersonRate = Math.min(per100(firstPerson),3);
+  const formalPer100 = per100(formalHits);
+  const passivePerSent = sents.length?passive/sents.length:0;
+  const repeatedPer100 = per100(base.stats.repeatedTrigrams);
 
   const methods: MethodScore[] = [
-    { id:"burstiness", name:"Burstiness check", styleOf:"ZeroGPT-style signal", aiScore: clamp(38 + uniformPenalty + (avg>20?22:avg>16?12:0) + formalRatio*220 - Math.min(contractions,6)*3), humanScore:0, signal:`Sentence variation ${(burst*100).toFixed(0)}%, avg ${avg.toFixed(0)} words, formal words ${(formalRatio*100).toFixed(1)}%` },
+    { id:"burstiness", name:"Burstiness check", styleOf:"ZeroGPT-style signal", aiScore: clamp(38 + uniformPenalty + (avg>20?22:avg>16?12:0) + formalRatio*220 - contractionRate*6), humanScore:0, signal:`Sentence variation ${(burst*100).toFixed(0)}%, avg ${avg.toFixed(0)} words, formal words ${(formalRatio*100).toFixed(1)}%` },
     { id:"perplexity", name:"Perplexity proxy", styleOf:"GPTZero-style signal", aiScore: clamp(32 + commonRatio*70 - ttr*25 + longRatio*90 + uniformPenalty*0.7), humanScore:0, signal:`Predictable words ${(commonRatio*100).toFixed(0)}%, long words ${(longRatio*100).toFixed(0)}%, variety ${(ttr*100).toFixed(0)}%` },
-    { id:"phrases", name:"Stock-phrase check", styleOf:"Copyleaks-style signal", aiScore: clamp(18 + base.stats.aiPhraseHits.length*16 + base.stats.repeatedTrigrams*6 + formalHits*4), humanScore:0, signal: base.stats.aiPhraseHits.length?`AI phrases: ${base.stats.aiPhraseHits.slice(0,4).join(", ")}`:`${formalHits} formal connector words` },
+    { id:"phrases", name:"Stock-phrase check", styleOf:"Copyleaks-style signal", aiScore: clamp(16 + base.stats.aiPhraseHits.length*11 + Math.min(repeatedPer100*4,18) + Math.min(formalPer100*7,30)), humanScore:0, signal: base.stats.aiPhraseHits.length?`AI phrases: ${base.stats.aiPhraseHits.slice(0,4).join(", ")}`:`${formalHits} formal connector words` },
     { id:"rhythm", name:"Rhythm & starters", styleOf:"QuillBot-style signal", aiScore: clamp(68 - starterDiv*28 - Math.min(punctDiv,6)*3 + uniformPenalty + (avg>20?14:0)), humanScore:0, signal:`Starters ${(starterDiv*100).toFixed(0)}% different, ${punctDiv} punctuation types, avg ${avg.toFixed(0)} words` },
-    { id:"voice", name:"Natural voice check", styleOf:"JustDone-style signal", aiScore: clamp(58 - Math.min(contractions,8)*5 - Math.min(firstPerson,6)*4 + (avg>18?18:avg>14?8:-8) + formalRatio*180), humanScore:0, signal:`${contractions} contractions, ${firstPerson} personal words, avg sentence ${avg.toFixed(0)} words` },
-    { id:"academic", name:"Academic-formality check", styleOf:"Solvely/Turnitin-style signal", aiScore: clamp(34 + longRatio*130 + nominal/Math.max(1,sents.length)*9 + passive*3 + formalRatio*160 - Math.min(contractions,6)*4), humanScore:0, signal:`${nominal} nominalisations, ${passive} passive forms, long words ${(longRatio*100).toFixed(0)}%` },
-    { id:"combined", name:"Combined heuristic", styleOf:"Our original detector", aiScore: clamp(base.score + formalRatio*120 + (avg>20?12:0) - Math.min(contractions,6)*2), humanScore:0, signal: base.verdict },
+    { id:"voice", name:"Natural voice check", styleOf:"JustDone-style signal", aiScore: clamp(56 - contractionRate*9 - firstPersonRate*7 + (avg>18?18:avg>14?8:-8) + formalRatio*180), humanScore:0, signal:`${contractions} contractions, ${firstPerson} personal words, avg sentence ${avg.toFixed(0)} words` },
+    { id:"academic", name:"Academic-formality check", styleOf:"Solvely/Turnitin-style signal", aiScore: clamp(30 + longRatio*130 + nominal/Math.max(1,sents.length)*7 + Math.min(passivePerSent*26,20) + formalRatio*160 - contractionRate*7), humanScore:0, signal:`${nominal} nominalisations, ${passive} passive forms, long words ${(longRatio*100).toFixed(0)}%` },
+    { id:"combined", name:"Combined heuristic", styleOf:"Our original detector", aiScore: clamp(base.score + formalRatio*120 + (avg>20?12:0) - contractionRate*4), humanScore:0, signal: base.verdict },
   ];
   methods.forEach(m=>m.humanScore=100-m.aiScore);
   const scores = methods.map(m=>m.aiScore);
