@@ -144,7 +144,7 @@ export async function POST(req:Request){
  }
  best = repairDegenerate(best); bestScore = scoreCandidate(best, original);
  // Final fidelity gate: unrelated provider output never ships.
- if (bestScore.sim < 30) { const local = aggressiveRhythm(original); if (local) { best = repairDegenerate(local); bestScore = scoreCandidate(best, original); history.push(`fidelity gate: provider output unrelated, local rewrite used avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}%`); } }
+ if (bestScore.sim < 18) { const local = aggressiveRhythm(original); if (local) { best = repairDegenerate(local); bestScore = scoreCandidate(best, original); history.push(`fidelity gate: provider output unrelated, local rewrite used avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}%`); } }
  const provider=[...providersUsed][0]??"fallback";
  const warning=failedSections > 0?`${failedSections} of ${proseIdx.length} sections could not be humanized and are shown in your original words — please check those parts.` : undefined;
  return NextResponse.json({result:best,level,targetAvg,provider,words:wordCount(best),aiScore:bestScore.e.avgAi,ensemble:bestScore.e,ensembleBefore:before,similarity:bestScore.sim,passes,history,chunkCount:proseIdx.length,failedSections,warning,providers:providerStatus(),note:"Local estimate only — ZeroGPT/GPTZero/Turnitin can still flag it. No bypass guarantee."});

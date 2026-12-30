@@ -311,7 +311,7 @@ const CLICHE_REPLACEMENTS: [RegExp, string][] = [
   [/\ba testament to\b/gi, "proof of"],
   [/\bplays a crucial role\b/gi, "matters a lot"],
   [/\bplay a crucial role\b/gi, "matter a lot"],
-  [/\bit is essential to\b/gi, "you need to"],
+  [/\bit is essential to\b/gi, "it matters for"],
   [/\bshed light on\b/gi, "explain"],
   [/\bembark on\b/gi, "start"],
   [/\bnavigate the complexities of\b/gi, "deal with"],

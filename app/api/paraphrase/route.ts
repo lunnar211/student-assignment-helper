@@ -97,7 +97,7 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ error: AI_UNAVAILABLE_TEXT, provider, failedChunks, chunkCount });
   }
-  if (similarity(text, result).similarity < 30) {
+  if (similarity(text, result).similarity < 15) {
     const local = aggressiveRhythm(scrubCliches(text));
     return NextResponse.json({ result: local, provider: "local-rhythm", words: wordCount(local), failedChunks: 0, chunkCount, warning: "AI output did not match your text, so a local rewrite was used. Check it before submitting." });
   }
