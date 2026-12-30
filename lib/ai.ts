@@ -259,9 +259,14 @@ export async function generateText(
   // Race configured providers in parallel (sequential fallback x7 timeouts
   // exceeded Vercel 60s). First success wins; pollinations only if all fail.
   const keyed = ordered.filter(([p])=>p!=="pollinations");
-  try {
-    return await Promise.any(keyed.map(async ([provider,fn])=>{ const text=await fn(); if(!text) throw new Error(provider); return {text,provider}; }));
-  } catch { /* all keyed failed */ }
+  // Race only the first 2 rotated providers; racing all 6 per chunk
+  // rate-limits every free tier on long documents. Rest are fallback.
+  for (const group of [keyed.slice(0,2), keyed.slice(2)]) {
+    if (!group.length) continue;
+    try {
+      return await Promise.any(group.map(async ([provider,fn])=>{ const text=await fn(); if(!text) throw new Error(provider); return {text,provider}; }));
+    } catch { /* try next group */ }
+  }
   const text = await tryPollinations(prompt, temperature);
   if (text) return { text, provider: "pollinations" };
   return { text: FALLBACK_TEXT, provider: "fallback" };
