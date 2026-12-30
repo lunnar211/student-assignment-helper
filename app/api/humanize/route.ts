@@ -26,8 +26,15 @@ function validChunk(out:string,input:string){
   if(/found this|desk last night|break from the books/i.test(out))return false;
   return true;
 }
-async function humanizeChunk(chunk:string,tone:string,seed:number,feedback=""):Promise<{text:string;provider:string;ok:boolean;failed:number}>{
+async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",bestOf=1):Promise<{text:string;provider:string;ok:boolean;failed:number}>{
   const words=wordCount(chunk);
+  // Best-of-N (own implementation): sample diverse candidates in parallel,
+  // fidelity-guard each, keep least-AI-detected. Short/worst sections only.
+  if(bestOf>1){
+    const cands=await Promise.all(Array.from({length:bestOf},(_,i)=>humanizeChunk(chunk,tone,seed+i*7,feedback,1)));
+    const good=cands.filter(c=>c.ok);
+    if(good.length) return good.sort((a,b)=>scoreCandidate(a.text,chunk).total-scoreCandidate(b.text,chunk).total)[0];
+  }
   const attempts=words>280?2:3;
   for(let attempt=0;attempt<attempts;attempt++){
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
@@ -56,7 +63,10 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback=""):P
 export async function POST(req:Request){
  const limited=rateLimit(req,AI_RATE_LIMIT.limit,AI_RATE_LIMIT.windowMs); if(limited)return limited;
  let body:unknown; try{body=await req.json();}catch{return NextResponse.json({error:"Invalid JSON body."},{status:400});}
- const {text,tone:rawTone}=body as {text?:unknown;tone?:unknown};
+ const {text,tone:rawTone,level:rawLevel}=body as {text?:unknown;tone?:unknown;level?:unknown};
+ const level=["light","medium","aggressive","ninja"].includes(String(rawLevel))?String(rawLevel):"aggressive";
+ const targetAvg=level==="light"?30:level==="medium"?20:level==="ninja"?14:17;
+ const maxPass=level==="light"?1:level==="medium"?2:level==="ninja"?4:3;
  if(typeof text!=="string"||text.trim().length<10)return NextResponse.json({error:"Text is required and must be at least 10 characters long."},{status:400});
  if(text.length>MAX_HUMANIZE_CHARS)return NextResponse.json({error:`Text must be at most ${MAX_HUMANIZE_CHARS.toLocaleString()} characters long.`},{status:400});
  const tone=typeof rawTone==="string"&&rawTone.trim()?rawTone.trim().slice(0,60):"natural student tone";
@@ -83,7 +93,7 @@ export async function POST(req:Request){
  async function worker(){
    while(next<proseIdx.length){
      const bi=proseIdx[next++]; const chunk=blocks[bi].text;
-     const r=await humanizeChunk(chunk,tone,bi);
+     const r=await humanizeChunk(chunk,tone,bi,"",wordCount(original)<=180&&proseIdx.length===1?3:1);
      outputs[bi]=r.text; if(r.ok)providersUsed.add(r.provider); failedSections+=r.failed;
    }
  }
@@ -92,7 +102,7 @@ export async function POST(req:Request){
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Extra passes on sections still scoring >=18, target avg <20.
- for(let pass=2;pass<=3&&(bestScore.e.avgAi>=20||bestScore.e.worstAi>=45)&&Date.now()-started<40000;pass++){
+ for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<42000;pass++){
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.filter(bi=>ensembleDetect(outputs[bi]).avgAi>=18).slice(0,Math.max(1,Math.ceil(proseIdx.length*0.75)));
    if(!redo.length)break;
@@ -101,7 +111,7 @@ export async function POST(req:Request){
      while(n2<redo.length){
        const bi=redo[n2++]; const cur=outputs[bi]; const curScore=scoreCandidate(cur,blocks[bi].text);
        const fb=`\nDetector feedback: still ${curScore.e.avgAi}% AI-like (worst ${curScore.e.worstAi}%). Rewrite much more unevenly: several 3-6 word sentences, average 11-13 words, simpler short words, contractions, I/my voice, different starters, no formal connectors, no passive/nominalised phrasing.`;
-       const r=await humanizeChunk(cur,tone,bi+pass,fb);
+       const r=await humanizeChunk(cur,tone,bi+pass,fb,2); // best-of-2 on worst sections
        if(r.ok&&scoreCandidate(r.text,blocks[bi].text).total<curScore.total){outputs[bi]=r.text;providersUsed.add(r.provider);}
      }
    }
@@ -116,7 +126,7 @@ export async function POST(req:Request){
  }
  const provider=[...providersUsed][0]??"fallback";
  const warning=failedSections > 0?`${failedSections} of ${proseIdx.length} sections could not be humanized and are shown in your original words — please check those parts.` : undefined;
- return NextResponse.json({result:best,provider,words:wordCount(best),aiScore:bestScore.e.avgAi,ensemble:bestScore.e,ensembleBefore:before,similarity:bestScore.sim,passes,history,chunkCount:proseIdx.length,failedSections,warning,providers:providerStatus(),note:"Local estimate only — ZeroGPT/GPTZero/Turnitin can still flag it. No bypass guarantee."});
+ return NextResponse.json({result:best,level,targetAvg,provider,words:wordCount(best),aiScore:bestScore.e.avgAi,ensemble:bestScore.e,ensembleBefore:before,similarity:bestScore.sim,passes,history,chunkCount:proseIdx.length,failedSections,warning,providers:providerStatus(),note:"Local estimate only — ZeroGPT/GPTZero/Turnitin can still flag it. No bypass guarantee."});
 }
 
 export async function GET(req:Request){const ping=new URL(req.url).searchParams.get("ping");return NextResponse.json({providers:providerStatus(),...(ping?{ping:await pingProviders()}:{})});}

@@ -334,6 +334,14 @@ export function scrubCliches(text: string): string {
 /** Deterministic human-rhythm pass: contractions, split long even sentences,
  *  vary starters. This targets burstiness — the signal ZeroGPT-style
  *  detectors weigh most. Facts unchanged. */
+/** Repair degenerate model output: duplicated words, glued punctuation. */
+export function repairDegenerate(text: string): string {
+  return text
+    .replace(/\b(\w+)(\s+\1\b)+/gi, "$1")
+    .replace(/([.!?])([A-Z])/g, "$1 $2")
+    .replace(/\s+([,.!?;:])/g, "$1")
+    .replace(/([,.!?;:])(\S)/g, "$1 $2");
+}
 export function humanRhythm(text: string): string {
   const cites: string[] = [];
   text = text.replace(/\([^)]*\d{4}[^)]*\)/g, (m)=>{cites.push(m); return ` CITATION${cites.length-1} `;});
@@ -392,7 +400,7 @@ export function humanRhythm(text: string): string {
     }
     return sents.join(" ");
   });
-  let joined = paras.join("\n\n").trim();
+  let joined = repairDegenerate(paras.join("\n\n").trim());
   cites.forEach((c,i)=>{ joined = joined.replace(new RegExp(`CITATION${i}`,"g"), c); });
   return joined;
 }

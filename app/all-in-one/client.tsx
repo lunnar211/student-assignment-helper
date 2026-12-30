@@ -158,8 +158,8 @@ function splitHalf(text: string): string[] {
   const joiner = paras.length > 1 ? "\n\n" : " ";
   return [a.join(joiner), b.join(joiner)];
 }
-async function humanizeSection(text: string, tone: string, depth = 0): Promise<{ text: string; provider: string; failed: number; passes: number; sections: number }> {
-  const r = await postJson("/api/humanize", { text, tone });
+async function humanizeSection(text: string, tone: string, depth = 0, level = "aggressive"): Promise<{ text: string; provider: string; failed: number; passes: number; sections: number }> {
+  const r = await postJson("/api/humanize", { text, tone, level });
   const failed = typeof r.data.failedSections === "number" ? (r.data.failedSections as number) : 0;
   const passes = typeof r.data.passes === "number" ? (r.data.passes as number) : 1;
   if (r.ok && r.data.provider !== "fallback" && typeof r.data.result === "string" && failed === 0) {
@@ -171,7 +171,7 @@ async function humanizeSection(text: string, tone: string, depth = 0): Promise<{
       await new Promise((res) => setTimeout(res, 2500));
       const outs: string[] = []; let f = 0; let provider = "fallback"; let ps = passes; let secs = 0;
       for (const part of parts) {
-        const sub = await humanizeSection(part, tone, depth + 1);
+        const sub = await humanizeSection(part, tone, depth + 1, level);
         outs.push(sub.text); f += sub.failed; secs += sub.sections; ps = Math.max(ps, sub.passes);
         if (provider === "fallback" && sub.provider !== "fallback") provider = sub.provider;
       }
@@ -184,9 +184,9 @@ async function humanizeSection(text: string, tone: string, depth = 0): Promise<{
   const local = humanRhythm(text);
   return { text: local, provider: "local-rhythm", failed: local === text ? 1 : 0, passes, sections: 1 };
 }
-async function humanizeLong(text: string, tone: string): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+async function humanizeLong(text: string, tone: string, level = "aggressive"): Promise<{ ok: boolean; data: Record<string, unknown> }> {
   if (wordCount(text) <= 450) {
-    const r = await humanizeSection(text, tone);
+    const r = await humanizeSection(text, tone, 0, level);
     return { ok: r.provider !== "fallback", data: { result: r.text, provider: r.provider, aiScore: ensembleDetect(r.text).avgAi, passes: r.passes, chunkCount: r.sections, failedSections: r.failed } };
   }
   const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
@@ -202,7 +202,7 @@ async function humanizeLong(text: string, tone: string): Promise<{ ok: boolean; 
   async function worker() {
     while (next < sections.length) {
       const i = next++;
-      const r = await humanizeSection(sections[i], tone);
+      const r = await humanizeSection(sections[i], tone, 0, level);
       outputs[i] = r.text; failedSections += r.failed; chunkCount += r.sections; passes = Math.max(passes, r.passes);
       if (provider === "fallback" && r.provider !== "fallback") provider = r.provider;
     }
@@ -249,7 +249,7 @@ export default function AllInOnePage() {
   const [showParaphrased, setShowParaphrased] = useState(false);
   const [showHumanized, setShowHumanized] = useState(false);
   const [loopNote, setLoopNote] = useState("");
-  const [tone, setTone] = useState("personal");
+  const [tone, setTone] = useState("personal"); const [level, setLevel] = useState("aggressive");
   const [promptQuery, setPromptQuery] = useState(""); const [promptCat, setPromptCat] = useState("All");
   const [rewriting, setRewriting] = useState<number|null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -382,7 +382,7 @@ export default function AllInOnePage() {
       // Step 4: humanize the paraphrased text (or the original if paraphrase failed).
       updateStep(3, "running");
       const humanizeInput = paraphrased ?? loopInput;
-      const hum = await humanizeLong(humanizeInput, tone);
+      const hum = await humanizeLong(humanizeInput, tone, level);
       if (
         hum.ok &&
         hum.data.provider !== "fallback" &&
@@ -645,6 +645,7 @@ export default function AllInOnePage() {
         </div>
 
         <div className="mt-5 flex flex-wrap items-center gap-2 text-sm"><span className="font-semibold">Tone:</span>{["personal","casual","fluent","simple","formal","academic","creative","standard"].map(t=><button key={t} onClick={()=>setTone(t)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${tone===t?"bg-slate-900 text-white":"bg-white ring-slate-200"}`}>{t}</button>)}<span className="text-xs text-slate-500">fluent English · rewrite full sentences · personalized suggestions below</span></div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm"><span className="font-semibold">Rewrite level:</span>{[["light","Light"],["medium","Medium"],["aggressive","Aggressive"],["ninja","Ninja (multi-pass)"]].map(([v,l])=><button key={v} onClick={()=>setLevel(v)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${level===v?"bg-slate-900 text-white":"bg-white ring-slate-200"}`}>{l}</button>)}</div>
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <PrimaryButton onClick={run} disabled={!canRun} loading={running}>
             <Sparkles className="h-4 w-4" />
@@ -897,6 +898,7 @@ export default function AllInOnePage() {
               <table className="mt-4 w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-2">Method</th><th>Before AI%</th><th>After AI%</th><th>Humanized</th><th>Signal</th></tr></thead>
               <tbody>{ensembleDetect(result.finalText).methods.map((m,i)=>{const b=ensembleDetect(result.original).methods[i];return(<tr key={m.id} className="border-t border-slate-100"><td className="py-2 font-medium">{m.name}<span className="block text-[11px] text-slate-400">{m.styleOf}</span></td><td>{b.aiScore}%</td><td className="font-bold text-emerald-600">{m.aiScore}%</td><td>{m.humanScore}%</td><td className="text-xs text-slate-500">{m.signal}</td></tr>)})}</tbody></table>
               <p className="mt-3 text-sm font-semibold">Average: {ensembleDetect(result.original).avgAi}% AI → {ensembleDetect(result.finalText).avgAi}% AI · {ensembleDetect(result.finalText).humanized}% humanized · worst method {ensembleDetect(result.finalText).worstAi}%</p>
+              {(()=>{const flagged=sentences(result.finalText).map(x=>({x,score:ensembleDetect(x).avgAi})).filter(y=>y.score>=35).sort((a,b)=>b.score-a.score).slice(0,8);return flagged.length?<div className="mt-4"><h4 className="text-xs font-semibold">Sentence heatmap — most AI-like sentences left</h4><ul className="mt-2 space-y-1">{flagged.map((f,i)=><li key={i} className="rounded bg-amber-50 px-2 py-1 text-xs"><b>{f.score}%</b> {f.x}</li>)}</ul></div>:<p className="mt-3 text-xs text-emerald-600">Sentence heatmap: no sentence scores 35%+ AI.</p>})()}
               <details className="mt-3 text-xs text-slate-500"><summary className="cursor-pointer font-semibold">Top detector sites researched</summary><ul className="mt-2 space-y-1">{DETECTOR_RESEARCH.map(d=><li key={d.site}><b>{d.site}</b> — free: {d.free}. {d.note}</li>)}</ul></details>
             </div>
 
