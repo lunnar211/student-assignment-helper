@@ -104,7 +104,7 @@ export async function POST(req:Request){
  async function worker(){
    while(next<proseIdx.length){
      const bi=proseIdx[next++]; const chunk=blocks[bi].text;
-     const r=await humanizeChunk(chunk,tone,bi,"",wordCount(original)<=180&&proseIdx.length===1?3:1);
+     const r=await humanizeChunk(chunk,tone,bi,"",wordCount(original)<=180&&proseIdx.length===1?2:1);
      outputs[bi]=r.text; if(r.ok)providersUsed.add(r.provider); failedSections+=r.failed;
    }
  }
@@ -122,7 +122,7 @@ export async function POST(req:Request){
      while(n2<redo.length){
        const bi=redo[n2++]; const cur=outputs[bi]; const curScore=scoreCandidate(cur,blocks[bi].text);
        const fb=`\nDetector feedback: still ${curScore.e.avgAi}% AI-like (worst ${curScore.e.worstAi}%). Rewrite with harder rhythm swing (3-6 word lines next to one 24-32 word line), more specific/unexpected word choices, zero filler (honestly/basically/pretty much/for sure/I guess/definitely/really/very), no generic phrases, different syntax (question, aside, colon list from original points), contractions, different starters.`;
-       const r=await humanizeChunk(cur,tone,bi+pass,fb,pass>=3||curScore.e.avgAi>=35?2:1); // best-of-2 only hardest sections
+       const r=await humanizeChunk(cur,tone,bi+pass,fb,curScore.e.avgAi>=40?2:1); // best-of-2 only hardest sections
        if(r.ok&&scoreCandidate(r.text,blocks[bi].text).total<curScore.total){outputs[bi]=r.text;providersUsed.add(r.provider);}
      }
    }
@@ -134,8 +134,8 @@ export async function POST(req:Request){
  }
  // Provider variance: a bad run can ship local-rhythm text scoring 40%+.
  // Short/medium text gets fresh best-of-3 attempts until target or time.
- for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=500&&Date.now()-started<45000;extra++){
-   const r=await humanizeChunk(original,tone,extra*13+5,"",3);
+ for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=500&&Date.now()-started<25000;extra++){
+   const r=await humanizeChunk(original,tone,extra*13+5,"",2);
    if(r.ok){const sc=scoreCandidate(r.text,original);history.push(`fresh attempt ${extra+1}: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}%`);if(sc.total<bestScore.total){best=r.text;bestScore=sc;providersUsed.add(r.provider);}}
  }
  if(proseIdx.length>0&&failedSections>=proseIdx.length){
