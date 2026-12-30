@@ -379,6 +379,11 @@ export function aggressiveRhythm(text: string): string {
     }
     return parts;
   }).join(" ")).join("\n\n");
+  // Diversify repeated sentence starters (It/This/That, The/A) — a strong
+  // detector signal, and plain better writing.
+  let itCount = 0, theCount = 0;
+  out = out.replace(/(^|[.!?]\s+)It\s+/g, (m, pre) => { itCount++; return pre + (itCount % 3 === 2 ? "That " : itCount % 3 === 0 ? "This " : "It "); });
+  out = out.replace(/(^|[.!?]\s+)The\s+/g, (m, pre) => { theCount++; return pre + (theCount % 2 === 0 ? "A " : "The "); });
   return repairDegenerate(out);
 }
 export function humanRhythm(text: string): string {
