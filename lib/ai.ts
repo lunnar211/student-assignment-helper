@@ -68,8 +68,9 @@ async function tryGroq(
           ],
           temperature,
           max_tokens: maxTokens,
+          reasoning_effort: "low",
         }),
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
       });
 
       if (res.ok) {
@@ -110,7 +111,7 @@ async function tryGemini(
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature, maxOutputTokens: maxTokens },
+          generationConfig: { temperature, maxOutputTokens: maxTokens, thinkingConfig: { thinkingBudget: 0 } },
         }),
         signal: AbortSignal.timeout(18000),
       },
@@ -174,14 +175,14 @@ async function tryOpenRouter(
 async function tryOpenAICompat(url:string,key:string|undefined,model:string,prompt:string,maxTokens:number,temperature:number):Promise<string|null>{
   if(!key) return null;
   try{ const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},
-    body:JSON.stringify({model,messages:[{role:"system",content:SYSTEM_PROMPT},{role:"user",content:prompt}],temperature,max_tokens:maxTokens}),
+    body:JSON.stringify({model,messages:[{role:"system",content:SYSTEM_PROMPT},{role:"user",content:prompt}],temperature,max_tokens:maxTokens,reasoning_effort:"low"}),
     signal:AbortSignal.timeout(25000)});
     if(!res.ok) return null;
     const d=await res.json() as {choices?:{message?:{content?:string}}[]};
     return d.choices?.[0]?.message?.content?.trim()||null;
   }catch{return null;}
 }
-const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",p,m,t);
+const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct",p,m,t);
 const tryHuggingFace=(p:string,m:number,t:number)=>tryOpenAICompat("https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct",p,m,t);
 const tryCloudflare=(p:string,m:number,t:number)=>process.env.CLOUDFLARE_ACCOUNT_ID?tryOpenAICompat(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`,process.env.CLOUDFLARE_API_TOKEN,process.env.CLOUDFLARE_MODEL??"@cf/meta/llama-3.3-70b-instruct-fp8-fast",p,m,t):Promise.resolve(null);
 export function configuredProviders():string[]{return ["GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","NVIDIA_API_KEY","HF_TOKEN","CLOUDFLARE_API_TOKEN"].filter(k=>!!process.env[k]);}
@@ -362,7 +363,7 @@ export async function pingProviders(){
   const tests:[string,string,string|undefined,string][]=[
     ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"openai/gpt-oss-120b"],
     ["openrouter","https://openrouter.ai/api/v1/chat/completions",process.env.OPENROUTER_API_KEY,"openrouter/free"],
-    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"],
+    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct"],
     ["huggingface","https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct"],
   ];
   const out:Record<string,unknown>={};

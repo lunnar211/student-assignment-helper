@@ -151,7 +151,7 @@ async function humanizeLong(text: string, tone: string): Promise<{ ok: boolean; 
   const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
   const sections: string[] = []; let buf = "";
   for (const para of paras) {
-    if (buf && wordCount(buf) + wordCount(para) > 800) { sections.push(buf); buf = ""; }
+    if (buf && wordCount(buf) + wordCount(para) > 700) { sections.push(buf); buf = ""; }
     buf = buf ? `${buf}\n\n${para}` : para;
   }
   if (buf) sections.push(buf);
@@ -169,7 +169,7 @@ async function humanizeLong(text: string, tone: string): Promise<{ ok: boolean; 
       } else { outputs[i] = sections[i]; failedSections++; }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(2, sections.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(3, sections.length) }, () => worker()));
   if (failedSections >= sections.length) return { ok: false, data: { error: "humanize failed", provider: "fallback" } };
   return { ok: true, data: { result: outputs.join("\n\n"), provider, aiScore, passes, chunkCount: sections.length, failedSections } };
 }

@@ -29,7 +29,7 @@ function validChunk(out:string,input:string){
 async function humanizeChunk(chunk:string,tone:string,seed:number,feedback=""):Promise<{text:string;provider:string;ok:boolean}>{
   for(let attempt=0;attempt<2;attempt++){
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
-    const {text,provider}=await generateText(prompt,{maxTokens:1600,temperature:0.88+attempt*0.05,rotate:seed+attempt});
+    const {text,provider}=await generateText(prompt,{maxTokens:1900,temperature:0.88+attempt*0.05,rotate:seed+attempt});
     if(provider==="fallback")continue;
     const cleaned=humanRhythm(scrubCliches(text));
     if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true};
@@ -54,8 +54,8 @@ export async function POST(req:Request){
  const flush=()=>{if(buf.trim())blocks.push({text:buf.trim(),structure:false});buf="";};
  for(const p of paras){
    if(isStructureLine(p)){flush();blocks.push({text:p,structure:true});continue;}
-   if(wordCount(p)>780){flush();for(const c of splitIntoChunks(p,620))blocks.push({text:c,structure:false});continue;}
-   if(buf&&wordCount(buf)+wordCount(p)>650)flush();
+   if(wordCount(p)>900){flush();for(const c of splitIntoChunks(p,800))blocks.push({text:c,structure:false});continue;}
+   if(buf&&wordCount(buf)+wordCount(p)>850)flush();
    buf=buf?`${buf}\n\n${p}`:p;
  }
  flush();
@@ -75,7 +75,7 @@ export async function POST(req:Request){
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Second pass only on the worst-scoring sections, inside the time budget.
- if((bestScore.e.avgAi>=30||bestScore.e.worstAi>=60)&&Date.now()-started<35000&&proseIdx.length>1){
+ if((bestScore.e.avgAi>=30||bestScore.e.worstAi>=60)&&Date.now()-started<22000&&proseIdx.length>1){
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.slice(0,Math.max(1,Math.ceil(proseIdx.length/2)));
    let n2=0;
