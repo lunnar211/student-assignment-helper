@@ -3,6 +3,7 @@ import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
 import { AI_UNAVAILABLE_TEXT, generateText, pingProviders, providerStatus } from "@/lib/ai";
 import { aggressiveRhythm, humanRhythm, repairDegenerate, scrubCliches, similarity, splitIntoChunks, wordCount } from "@/lib/text";
 import { ensembleDetect } from "@/lib/detectors";
+import { engineFeedback, burstiness, flagSentences } from "@/lib/humanize-engine";
 export const maxDuration = 60;
 export const MAX_HUMANIZE_CHARS = 30000;
 const RULES = `Hard rules:
@@ -108,12 +109,12 @@ export async function POST(req:Request){
      outputs[bi]=r.text; if(r.ok)providersUsed.add(r.provider); failedSections+=r.failed;
    }
  }
- await Promise.all(Array.from({length:Math.min(2,proseIdx.length||1)},()=>worker()));
+ await Promise.all(Array.from({length:Math.min(3,proseIdx.length||1)},()=>worker()));
  let passes=1;
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Extra passes on sections still scoring >=18, target avg <20.
- for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<28000;pass++){
+ for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<20000;pass++){
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.filter(bi=>ensembleDetect(outputs[bi]).avgAi>=18).slice(0,Math.max(1,Math.ceil(proseIdx.length*0.75)));
    if(!redo.length)break;
@@ -121,12 +122,12 @@ export async function POST(req:Request){
    async function worker2(){
      while(n2<redo.length){
        const bi=redo[n2++]; const cur=outputs[bi]; const curScore=scoreCandidate(cur,blocks[bi].text);
-       const fb=`\nDetector feedback: still ${curScore.e.avgAi}% AI-like (worst ${curScore.e.worstAi}%). Rewrite with harder rhythm swing (3-6 word lines next to one 24-32 word line), more specific/unexpected word choices, zero filler (honestly/basically/pretty much/for sure/I guess/definitely/really/very), no generic phrases, different syntax (question, aside, colon list from original points), contractions, different starters.`;
+       const fb=engineFeedback(cur)+`\nDetector feedback: still ${curScore.e.avgAi}% AI-like (worst ${curScore.e.worstAi}%). Rewrite with harder rhythm swing (3-6 word lines next to one 24-32 word line), more specific/unexpected word choices, zero filler (honestly/basically/pretty much/for sure/I guess/definitely/really/very), no generic phrases, different syntax (question, aside, colon list from original points), contractions, different starters.`;
        const r=await humanizeChunk(cur,tone,bi+pass,fb,curScore.e.avgAi>=40?2:1); // best-of-2 only hardest sections
        if(r.ok&&scoreCandidate(r.text,blocks[bi].text).total<curScore.total){outputs[bi]=r.text;providersUsed.add(r.provider);}
      }
    }
-   await Promise.all(Array.from({length:Math.min(2,redo.length)},()=>worker2()));
+   await Promise.all(Array.from({length:Math.min(3,redo.length)},()=>worker2()));
    passes=pass;
    const joined=outputs.join("\n\n"); const sc=scoreCandidate(joined,original);
    history.push(`pass ${pass} worst sections: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}% sim ${sc.sim}%`);
@@ -134,7 +135,7 @@ export async function POST(req:Request){
  }
  // Provider variance: a bad run can ship local-rhythm text scoring 40%+.
  // Short/medium text gets fresh best-of-3 attempts until target or time.
- for(let extra=0;extra<1&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=500&&Date.now()-started<18000;extra++){
+ for(let extra=0;extra<1&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=500&&Date.now()-started<12000;extra++){
    const r=await humanizeChunk(original,tone,extra*13+5,"",2);
    if(r.ok){const sc=scoreCandidate(r.text,original);history.push(`fresh attempt ${extra+1}: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}%`);if(sc.total<bestScore.total){best=r.text;bestScore=sc;providersUsed.add(r.provider);}}
  }
@@ -153,7 +154,7 @@ export async function POST(req:Request){
  if (bestScore.sim < 18) { const local = aggressiveRhythm(original); if (local) { best = repairDegenerate(local); bestScore = scoreCandidate(best, original); history.push(`fidelity gate: provider output unrelated, local rewrite used avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}%`); } }
  const provider=[...providersUsed][0]??"fallback";
  const warning=failedSections > 0?`${failedSections} of ${proseIdx.length} sections could not be humanized and are shown in your original words — please check those parts.` : undefined;
- return NextResponse.json({result:best,level,targetAvg,provider,words:wordCount(best),aiScore:bestScore.e.avgAi,ensemble:bestScore.e,ensembleBefore:before,similarity:bestScore.sim,passes,history,chunkCount:proseIdx.length,failedSections,warning,providers:providerStatus(),note:"Local estimate only — ZeroGPT/GPTZero/Turnitin can still flag it. No bypass guarantee."});
+ return NextResponse.json({result:best,level,targetAvg,provider,words:wordCount(best),aiScore:bestScore.e.avgAi,ensemble:bestScore.e,ensembleBefore:before,similarity:bestScore.sim,passes,history,chunkCount:proseIdx.length,failedSections,warning,providers:providerStatus(),burstiness:burstiness(best),flaggedSentences:flagSentences(best).length,note:"Local estimate only — ZeroGPT/GPTZero/Turnitin can still flag it. No bypass guarantee."});
 }
 
 export async function GET(req:Request){const ping=new URL(req.url).searchParams.get("ping");return NextResponse.json({providers:providerStatus(),...(ping?{ping:await pingProviders()}:{})});}

@@ -134,20 +134,12 @@ export async function POST(req: Request) {
   const pieces = splitWithSeparators(text, LT_CHUNK_CHARS);
   const allMatches: GrammarMatch[] = [];
   let succeeded = 0;
-  let origOffset = 0;
 
-  for (let i = 0; i < pieces.length; i++) {
-    const piece = pieces[i];
-    const matches = await checkChunk(piece.text, language);
-    if (matches) {
-      succeeded += 1;
-      for (const m of matches) {
-        allMatches.push({ ...m, offset: m.offset + origOffset });
-      }
-    }
-    origOffset += piece.text.length + piece.sep.length;
-    if (i < pieces.length - 1) await sleep(LT_GAP_MS);
-  }
+  const offsets:number[]=[]; { let o=0; for(const piece of pieces){offsets.push(o); o+=piece.text.length+piece.sep.length;} }
+  let nextPiece=0;
+  async function grammarWorker(){ while(nextPiece<pieces.length){ const i=nextPiece++; const matches=await checkChunk(pieces[i].text,language as string);
+    if(matches){ succeeded+=1; for(const m of matches) allMatches.push({...m,offset:m.offset+offsets[i]}); } } }
+  await Promise.all(Array.from({length:Math.min(3,pieces.length||1)},()=>grammarWorker()));
 
   if (succeeded === 0) {
     return NextResponse.json({
@@ -175,9 +167,12 @@ export async function POST(req: Request) {
       corrected.slice(0, m.offset) + replacement + corrected.slice(m.offset + m.length);
   }
 
+  const appliedFixes=finalMatches.filter(m=>m.replacements[0]).length;
   return NextResponse.json({
     matches: finalMatches,
     corrected,
+    appliedFixes,
+    changed: corrected!==text,
     provider: "languagetool",
   });
 }

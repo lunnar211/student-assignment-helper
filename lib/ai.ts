@@ -8,6 +8,8 @@ export type AIProvider =
   | "nvidia"
   | "huggingface"
   | "cloudflare"
+  | "minicpm"
+  | "xai"
   | "fallback";
 
 export const AI_UNAVAILABLE_TEXT =
@@ -183,8 +185,10 @@ async function tryOpenAICompat(url:string,key:string|undefined,model:string,prom
 }
 const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",p,m,t);
 const tryHuggingFace=(p:string,m:number,t:number)=>tryOpenAICompat("https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct",p,m,t);
+const tryMiniCPM=(p:string,m:number,t:number)=>tryOpenAICompat(process.env.MINICPM_API_URL??"https://api.modelbest.ai/v1/chat/completions",process.env.MINICPM_API_KEY,process.env.MINICPM_MODEL??"MiniCPM-o-5_5",p,m,t);
+const tryXAI=(p:string,m:number,t:number)=>tryOpenAICompat("https://api.x.ai/v1/chat/completions",process.env.XAI_API_KEY,process.env.XAI_MODEL??"grok-4.3",p,m,t);
 const tryCloudflare=(p:string,m:number,t:number)=>process.env.CLOUDFLARE_ACCOUNT_ID?tryOpenAICompat(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`,process.env.CLOUDFLARE_API_TOKEN,process.env.CLOUDFLARE_MODEL??"@cf/meta/llama-3.3-70b-instruct-fp8-fast",p,m,t):Promise.resolve(null);
-export function configuredProviders():string[]{return ["GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","NVIDIA_API_KEY","HF_TOKEN","CLOUDFLARE_API_TOKEN"].filter(k=>!!process.env[k]);}
+export function configuredProviders():string[]{return ["GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","NVIDIA_API_KEY","HF_TOKEN","CLOUDFLARE_API_TOKEN","MINICPM_API_KEY","XAI_API_KEY"].filter(k=>!!process.env[k]);}
 
 async function tryPollinations(prompt: string, temperature: number): Promise<string | null> {
   // Pollinations' free (anonymous) tier currently exposes a single model family
@@ -236,16 +240,21 @@ async function tryPollinations(prompt: string, temperature: number): Promise<str
  * then keyless Pollinations. Experiential Labs intentionally excluded
  * for privacy (free plan stores content by default).
  */
+const promptCache=new Map<string,{text:string;provider:AIProvider;at:number}>();
 export async function generateText(
   prompt: string,
   opts: GenerateOptions = {},
 ): Promise<{ text: string; provider: AIProvider }> {
   // Hard cap: sequential provider groups + pollinations retries can exceed
   // Vercel's 60s function limit when free tiers rate-limit/slow down.
-  return Promise.race([
+  const ck=prompt.slice(0,4000)+"|"+(opts.temperature??0.7)+"|"+(opts.rotate??0);
+  const hit=promptCache.get(ck); if(hit&&Date.now()-hit.at<600000) return {text:hit.text,provider:hit.provider};
+  const out=await Promise.race([
     generateTextInner(prompt, opts),
-    sleep(16000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
+    sleep(13000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
   ]);
+  if(out.provider!=="fallback"){ if(promptCache.size>200)promptCache.clear(); promptCache.set(ck,{...out,at:Date.now()}); }
+  return out;
 }
 async function generateTextInner(
   prompt: string,
@@ -261,6 +270,8 @@ async function generateTextInner(
     ["nvidia", () => tryNvidia(prompt, maxTokens, temperature)],
     ["huggingface", () => tryHuggingFace(prompt, maxTokens, temperature)],
     ["cloudflare", () => tryCloudflare(prompt, maxTokens, temperature)],
+    ["minicpm", () => tryMiniCPM(prompt, maxTokens, temperature)],
+    ["xai", () => tryXAI(prompt, maxTokens, temperature)],
     ["pollinations", () => tryPollinations(prompt, temperature)],
   ];
   const start = ((opts.rotate ?? 0) % chain.length + chain.length) % chain.length;
@@ -298,7 +309,7 @@ export async function processChunks(
   buildPrompt: (chunk: string) => string,
   opts: GenerateOptions & { concurrency?: number } = {},
 ): Promise<ChunkResult[]> {
-  const concurrency = Math.max(1, Math.min(4, opts.concurrency ?? 2));
+  const concurrency = Math.max(1, Math.min(4, opts.concurrency ?? 3));
   const results: ChunkResult[] = new Array(chunks.length);
   let next = 0;
 
@@ -364,7 +375,7 @@ export async function generateCandidates(prompts: string[], opts: GenerateOption
   const results = await Promise.all(prompts.map((prompt,i)=>generateText(prompt,{...opts,rotate:i,temperature:(opts.temperature??0.85)+i*0.07})));
   const seen=new Set<string>(); return results.filter(r=>r.provider!=="fallback" && !seen.has(r.text) && seen.add(r.text));
 }
-export function providerStatus(){return {configured:configuredProviders(),chain:["groq","gemini","openrouter","nvidia","huggingface","cloudflare","pollinations"]};}
+export function providerStatus(){return {configured:configuredProviders(),chain:["groq","gemini","openrouter","nvidia","huggingface","cloudflare","minicpm","xai","pollinations"]};}
 
 /** Safe diagnostics: status codes only, never key values. */
 export async function pingProviders(){

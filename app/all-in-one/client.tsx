@@ -187,7 +187,8 @@ async function humanizeSection(text: string, tone: string, depth = 0, level = "a
   const local = humanRhythm(text);
   return { text: local, provider: "local-rhythm", failed: local === text ? 1 : 0, passes, sections: 1 };
 }
-async function humanizeLong(text: string, tone: string, level = "aggressive"): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+const sectionCache=new Map<string,string>();
+async function humanizeLong(text: string, tone: string, level = "aggressive", onProgress?: (done:number,total:number)=>void): Promise<{ ok: boolean; data: Record<string, unknown> }> {
   if (wordCount(text) <= 450) {
     const r = await humanizeSection(text, tone, 0, level);
     return { ok: r.provider !== "fallback", data: { result: r.text, provider: r.provider, aiScore: ensembleDetect(r.text).avgAi, passes: r.passes, chunkCount: r.sections, failedSections: r.failed } };
@@ -205,12 +206,15 @@ async function humanizeLong(text: string, tone: string, level = "aggressive"): P
   async function worker() {
     while (next < sections.length) {
       const i = next++;
-      const r = await humanizeSection(sections[i], tone, 0, level);
-      outputs[i] = r.text; failedSections += r.failed; chunkCount += r.sections; passes = Math.max(passes, r.passes);
+      const ck=level+"|"+sections[i].slice(0,3000);
+      const cached=sectionCache.get(ck);
+      const r = cached ? {text:cached,provider:"cache",failed:0,passes:1,sections:1} : await humanizeSection(sections[i], tone, 0, level);
+      if(!cached&&r.failed===0) sectionCache.set(ck,r.text);
+      outputs[i] = r.text; onProgress?.(outputs.filter(Boolean).length, sections.length); failedSections += r.failed; chunkCount += r.sections; passes = Math.max(passes, r.passes);
       if (provider === "fallback" && r.provider !== "fallback") provider = r.provider;
     }
   }
-  await Promise.all(Array.from({ length: Math.min(2, sections.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(3, sections.length) }, () => worker()));
   const joined = outputs.join("\n\n");
   return { ok: provider !== "fallback", data: { result: joined, provider, aiScore: ensembleDetect(joined).avgAi, passes, chunkCount, failedSections } };
 }
@@ -385,7 +389,7 @@ export default function AllInOnePage() {
       // Step 4: humanize the paraphrased text (or the original if paraphrase failed).
       updateStep(3, "running");
       const humanizeInput = paraphrased ?? loopInput;
-      const hum = await humanizeLong(humanizeInput, tone, level);
+      const hum = await humanizeLong(humanizeInput, tone, level, (d,t)=>updateStep(3,"running",`Section ${d} of ${t} done`));
       if (
         hum.ok &&
         hum.data.provider !== "fallback" &&
