@@ -8,7 +8,7 @@ export const maxDuration = 60;
 export const MAX_GRAMMAR_CHARS = 30000;
 // One LanguageTool call per chunk; the free API is happiest with short texts.
 const LT_CHUNK_CHARS = 4500;
-const LT_TIMEOUT_MS = 15000;
+const LT_TIMEOUT_MS = 10000;
 const LT_GAP_MS = 250;
 
 const UNAVAILABLE_ERROR =
@@ -139,7 +139,7 @@ export async function POST(req: Request) {
   let nextPiece=0;
   async function grammarWorker(){ while(nextPiece<pieces.length){ const i=nextPiece++; const matches=await checkChunk(pieces[i].text,language as string);
     if(matches){ succeeded+=1; for(const m of matches) allMatches.push({...m,offset:m.offset+offsets[i]}); } } }
-  await Promise.all(Array.from({length:Math.min(3,pieces.length||1)},()=>grammarWorker()));
+  await Promise.all(Array.from({length:Math.min(6,pieces.length||1)},()=>grammarWorker()));
 
   if (succeeded === 0) {
     return NextResponse.json({

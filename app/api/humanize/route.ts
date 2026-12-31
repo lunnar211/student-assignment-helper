@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
 import { AI_UNAVAILABLE_TEXT, generateText, pingProviders, providerStatus } from "@/lib/ai";
-import { aggressiveRhythm, humanRhythm, localRewrite, repairDegenerate, scrubCliches, similarity, splitIntoChunks, wordCount } from "@/lib/text";
+import { aggressiveRhythm, humanRhythm, strongLocalRewrite, repairDegenerate, scrubCliches, similarity, splitIntoChunks, wordCount } from "@/lib/text";
 import { ensembleDetect } from "@/lib/detectors";
 import { engineFeedback, burstiness, flagSentences } from "@/lib/humanize-engine";
 export const maxDuration = 60;
@@ -68,7 +68,7 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
   }
   if(bestInvalid&&similarity(chunk,bestInvalid.text).similarity<=93&&bestInvalid.total<scoreCandidate(chunk,chunk).total)return{text:bestInvalid.text,provider:bestInvalid.provider,ok:true,failed:0};
   // Last resort: deterministic rhythm transform — never silently original.
-  const local=localRewrite(chunk);
+  const local=strongLocalRewrite(chunk);
   const nums=chunk.match(/\d+(?:\.\d+)?%?/g)||[]; const cites=chunk.match(/\([^)]*\d{4}[^)]*\)/g)||[];
   if(local!==chunk&&nums.every(n=>local.includes(n))&&cites.every(c=>local.includes(c)))return{text:local,provider:"local-rhythm",ok:true,failed:0};
   return{text:chunk,provider:"fallback",ok:false,failed:1};
@@ -110,12 +110,12 @@ export async function POST(req:Request){
      outputs[bi]=r.text; if(r.ok)providersUsed.add(r.provider); failedSections+=r.failed;
    }
  }
- await Promise.all(Array.from({length:Math.min(4,proseIdx.length||1)},()=>worker()));
+ await Promise.all(Array.from({length:Math.min(6,proseIdx.length||1)},()=>worker()));
  let passes=1;
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Extra passes on sections still scoring >=18, target avg <20.
- for(let pass=2;pass<=maxPass&&[...providersUsed].some(p=>p!=="local-rhythm")&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<12000;pass++){ // quota out -> local only, extra passes just burn time
+ for(let pass=2;pass<=maxPass&&[...providersUsed].some(p=>p!=="local-rhythm")&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<7000;pass++){ // quota out -> local only, extra passes just burn time
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.filter(bi=>ensembleDetect(outputs[bi]).avgAi>=12).slice(0,Math.max(1,Math.ceil(proseIdx.length*0.75)));
    if(!redo.length)break;
@@ -136,7 +136,7 @@ export async function POST(req:Request){
  }
  // Provider variance: a bad run can ship local-rhythm text scoring 40%+.
  // Short/medium text gets fresh best-of-3 attempts until target or time.
- for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=700&&Date.now()-started<12000;extra++){
+ for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=700&&Date.now()-started<7000;extra++){
    const r=await humanizeChunk(original,tone,extra*13+5,engineFeedback(best),3);
    if(r.ok){const sc=scoreCandidate(r.text,original);history.push(`fresh attempt ${extra+1}: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}%`);if(sc.total<bestScore.total){best=r.text;bestScore=sc;providersUsed.add(r.provider);}}
  }

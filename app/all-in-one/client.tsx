@@ -30,7 +30,7 @@ import {
 } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
 import type { DetectResult, SimilarityResult } from "@/lib/text";
-import { wordCount, sentences, repairDegenerate, localRewrite, similarity as localSimilarity, phraseSimilarity } from "@/lib/text";
+import { wordCount, sentences, repairDegenerate, strongLocalRewrite, similarity as localSimilarity, phraseSimilarity } from "@/lib/text";
 import { PROMPT_LIBRARY, PROMPT_CATEGORIES, searchPrompts } from "@/lib/prompts";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
@@ -126,7 +126,7 @@ async function postJson(
  *  timeout, one retry only if budget remains, local rewrite fallback so a
  *  section is NEVER kept in the original words. */
 const sectionCache = new Map<string, string>();
-function splitSections(text: string, maxWords = 350): string[] {
+function splitSections(text: string, maxWords = 450): string[] {
   const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
   const sections: string[] = []; let buf = "";
   const pushBuf = () => { if (buf) { sections.push(buf); buf = ""; } };
@@ -147,7 +147,7 @@ function splitSections(text: string, maxWords = 350): string[] {
   pushBuf();
   return sections.length ? sections : [text];
 }
-interface RewriteOutcome { text: string; aiSections: number; localSections: number; total: number; stopped: boolean; }
+interface RewriteOutcome { text: string; aiSections: number; localSections: number; total: number; stopped: boolean; sections: string[]; outputs: string[]; }
 async function rewriteSinglePass(
   text: string, tone: string, level: string, deadline: number, signal: AbortSignal,
   onProgress: (done: number, total: number, ai: number, local: number) => void,
@@ -163,23 +163,60 @@ async function rewriteSinglePass(
       const cached = sectionCache.get(ck);
       if (cached) { outputs[i] = cached; aiSections++; done++; onProgress(done, sections.length, aiSections, localSections); continue; }
       let out = ""; let usedAi = false;
-      for (let attempt = 0; attempt < 2 && !out; attempt++) {
-        if (signal.aborted || Date.now() > deadline) break;
-        const budget = Math.max(4000, Math.min(30000, deadline - Date.now()));
+      // One attempt only, short deadline: waiting on quota-out providers
+      // was the slow part. Local strong rewrite is instant fallback.
+      if (!signal.aborted && Date.now() < deadline) {
+        const budget = Math.max(4000, Math.min(14000, deadline - Date.now()));
         const r = await postJson("/api/humanize", { text: sec, tone, level }, budget, signal);
         if (r.ok && typeof r.data.result === "string" && (r.data.result as string).trim()
             && r.data.provider !== "fallback" && Number(r.data.failedSections ?? 0) === 0) {
           out = r.data.result as string; usedAi = r.data.provider !== "local-rhythm";
         }
       }
-      if (!out) { out = localRewrite(sec); }
+      if (!out) { out = strongLocalRewrite(sec); }
       if (usedAi) { aiSections++; sectionCache.set(ck, out); } else localSections++;
       outputs[i] = out; done++;
       onProgress(done, sections.length, aiSections, localSections);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, sections.length) }, () => worker()));
-  return { text: outputs.join("\n\n"), aiSections, localSections, total: sections.length, stopped: signal.aborted || Date.now() > deadline };
+  await Promise.all(Array.from({ length: Math.min(8, sections.length) }, () => worker()));
+  return { text: outputs.join("\n\n"), aiSections, localSections, total: sections.length, stopped: signal.aborted || Date.now() > deadline, sections, outputs };
+}
+
+/** Targeted second pass: ONLY sections still failing thresholds get an
+ *  instant strong local rewrite (clause reorder + phrase/synonym swaps +
+ *  rhythm). Candidate accepted only if composite improves and numbers/
+ *  citations survive. No full-document loop, no provider wait. */
+function targetedSecondPass(sections: string[], outputs: string[]): { outputs: string[]; redone: number } {
+  const composite = (orig: string, out: string) => {
+    const e = ensembleDetect(out);
+    return localSimilarity(orig, out).similarity * 0.9 + phraseSimilarity(orig, out) * 0.8 + e.avgAi * 1.1 + e.worstAi * 0.25;
+  };
+  const preserves = (orig: string, out: string) => {
+    const nums = orig.match(/\d+(?:\.\d+)?%?/g) || [];
+    const cites = orig.match(/\([^)]*\d{4}[^)]*\)/g) || [];
+    const ratio = wordCount(out) / Math.max(1, wordCount(orig));
+    return ratio >= 0.82 && ratio <= 1.18 && nums.every((n) => out.includes(n)) && cites.every((c) => out.includes(c));
+  };
+  let redone = 0;
+  const result = outputs.map((cur, i) => {
+    const orig = sections[i];
+    if (!cur || wordCount(orig) < 40) return cur;
+    const sim = localSimilarity(orig, cur).similarity;
+    const phrase = phraseSimilarity(orig, cur);
+    const ai = ensembleDetect(cur).avgAi;
+    if (sim < 65 && phrase < 20 && ai < 18) return cur;
+    const curScore = composite(orig, cur);
+    let best = cur; let bestScore = curScore;
+    for (const cand of [strongLocalRewrite(cur), strongLocalRewrite(orig)]) {
+      if (!preserves(orig, cand)) continue;
+      const sc = composite(orig, cand);
+      if (sc < bestScore - 3) { best = cand; bestScore = sc; }
+    }
+    if (best !== cur) redone++;
+    return best;
+  });
+  return { outputs: result, redone };
 }
 
 function fixesFromMatches(
@@ -275,7 +312,7 @@ export default function AllInOnePage() {
     if (original.length < MIN_CHARS || running) return;
     const ctrl = new AbortController(); abortRef.current = ctrl;
     const words = wordCount(original);
-    const budgetMs = words <= 600 ? 90000 : words <= 2000 ? 150000 : 210000; // hard cap, minutes not hours
+    const budgetMs = words <= 600 ? 30000 : words <= 2000 ? 45000 : 60000; // speed target: 3,760 words under 60s total
     const startedAt = Date.now(); const deadline = startedAt + budgetMs;
     setRunning(true); setError(""); setResult(null); setElapsed(0);
     setSteps(STEP_DEFS.map(() => ({ status: "idle" as StepStatus, note: "" })));
@@ -294,22 +331,24 @@ export default function AllInOnePage() {
       // Steps 3+4 merged: ONE rewrite pass, section-parallel.
       updateStep(2, "running", "Single pass — paraphrase + humanize together");
       updateStep(3, "running", "Sections rewriting in parallel…");
-      const rw = await rewriteSinglePass(original, tone, level, deadline - 30000, ctrl.signal,
+      const rw = await rewriteSinglePass(original, tone, level, deadline - 15000, ctrl.signal,
         (d, t, ai, local) => {
           const eta = d > 0 ? Math.max(0, Math.round(((Date.now() - startedAt) / d) * (t - d) / 1000)) : 0;
           updateStep(3, "running", `Section ${d} of ${t} done (${ai} AI, ${local} local) · ~${eta}s left · cap ${Math.round(budgetMs / 1000)}s`);
         });
       stopped = rw.stopped;
-      finalText = repairDegenerate(rw.text);
+      // Targeted second pass on failing sections only (instant, local).
+      const targeted = targetedSecondPass(rw.sections, rw.outputs);
+      finalText = repairDegenerate(targeted.outputs.join("\n\n"));
       const sim0 = localSimilarity(original, finalText);
       updateStep(2, "done", `${wordCount(finalText)} words rewritten in one pass`);
       updateStep(3, rw.localSections > 0 ? "failed" : "done",
-        `${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time) — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
+        `${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time), ${targeted.redone} targeted second-pass — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
 
       // Step 5: grammar auto-fix, verified by actual diff.
       updateStep(4, "running");
       if (!ctrl.signal.aborted && Date.now() < deadline) {
-        const gf = await postJson("/api/grammar", { text: finalText }, Math.max(5000, deadline - Date.now()), ctrl.signal);
+        const gf = await postJson("/api/grammar", { text: finalText }, Math.max(5000, Math.min(15000, deadline - Date.now())), ctrl.signal);
         if (gf.ok && !gf.data.error && typeof gf.data.corrected === "string") {
           const g = gf.data as unknown as GrammarResponse & { appliedFixes?: number; changed?: boolean };
           const base = finalText;
@@ -324,7 +363,8 @@ export default function AllInOnePage() {
       } else updateStep(4, "failed", "Skipped (stop/time cap) — partial result below");
 
       // Background steps 1+2, capped wait.
-      const [grammarFirst, detectFirst] = await Promise.allSettled([grammarFirstP, detectFirstP]);
+      const capWait = <T,>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("cap")), 4000))]);
+      const [grammarFirst, detectFirst] = await Promise.allSettled([capWait(grammarFirstP), capWait(detectFirstP)]);
       if (grammarFirst.status === "fulfilled" && grammarFirst.value.ok && !grammarFirst.value.data.error) {
         grammarBeforeCount = ((grammarFirst.value.data as unknown as GrammarResponse).matches ?? []).length;
         updateStep(0, "done", grammarBeforeCount === 0 ? "No issues found" : `${grammarBeforeCount} issues found`);
@@ -344,7 +384,7 @@ export default function AllInOnePage() {
         `Word similarity ${similarity.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}% · local AI avg ${ens.avgAi}% (worst ${ens.worstAi}%) · finished in ${secs}s${verdict.pass ? " · PASS" : " · " + verdict.reasons.join("; ")}`);
       setLoopNote(stopped
         ? `Stopped/time cap at ${secs}s — partial result kept and downloadable. Run again to finish remaining sections (done sections are cached).`
-        : `Done in ${secs}s (cap ${Math.round(budgetMs / 1000)}s) — single pass, no loops. Local scores are estimates; external detectors (ZeroGPT etc.) can still flag it. No bypass guarantee.`);
+        : `Done in ${secs}s (cap ${Math.round(budgetMs / 1000)}s) — one pass + targeted second pass on failing sections only. Word similarity counts shared vocabulary (subject terms naturally stay); phrase overlap is the near-verbatim copying signal. Local scores are estimates; external detectors (ZeroGPT etc.) can still flag it. No bypass guarantee.`);
       setResult({ loops: 1, verdict, loopHistory: [`Single pass ${secs}s: ${rw.aiSections} AI + ${rw.localSections} local sections, similarity ${similarity.similarity}%, phrase ${phraseSimilarity(original, finalText)}%, AI avg ${ens.avgAi}%`],
         original, finalText, aiBefore, aiAfter, paraphrased: null, humanized: finalText, grammarBeforeCount, fixes, similarity });
     } catch {

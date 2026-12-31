@@ -349,6 +349,8 @@ export function scrubCliches(text: string): string {
 export function repairDegenerate(text: string): string {
   return text
     .replace(/\b(\w+)(\s+\1\b)+/gi, "$1")
+    .replace(/\band\s+but\b/gi, "but")
+    .replace(/,\s*but\s*,/gi, ", but")
     // Dangling conjunctions left by sentence splitting / model output:
     // "...success and. Next" / "...success and; grammar" -> "...success. Next"
     .replace(/\s*,?\s*\b(and|but|or|so|yet)\s*([.!?;])/gi, "$2")
@@ -372,6 +374,8 @@ export function repairDegenerate(text: string): string {
 /** Aggressive deterministic polish: split long sentences, contractions,
  *  plain words. Used when detector score still fails after AI passes. */
 export function aggressiveRhythm(text: string): string {
+  const cites: string[] = [];
+  text = text.replace(/\([^)]*\d{4}[^)]*\)/g, (m) => { cites.push(m); return ` CITATION${cites.length - 1} `; });
   let out = humanRhythm(text);
   out = out.split(/\n\s*\n/).map(p => sentences(p).flatMap(s => {
     let parts = [s];
@@ -380,14 +384,30 @@ export function aggressiveRhythm(text: string): string {
         const w = part.split(/\s+/);
         if (w.length <= 13) return [part];
         let cut = -1;
+        // Fragment guard: only split where the second half starts with its
+        // own subject — never before because/which/while/including, and
+        // never into a bare verb phrase ("... and give enough support").
+        const subjectStart = /^(it|this|that|they|he|she|we|you|i|the|a|an|there|these|those|students|learners|people|teachers|tutors|research|studies|evidence|results|findings)$/i;
+        const verbWord = /^(is|are|was|were|has|have|had|will|would|can|could|should|may|might|must|shows?|suggests?|indicates?|means?|needs?|requires?|provides?|includes?|involves?|depends?|remains?|seems?|appears?|becomes?|leads?|helps?|makes?|gives?|takes?|allows?|enables?|supports?|affects?|influences?|contains?|covers?|offers?|presents?|represents?|continues?|begins?|starts?|ends?|works?|plays?|matters?|exists?|occurs?|happens?|varies|differs?|belongs?|consists?|comprises?)$/i;
+        // Second half must read as subject + finite verb near its start,
+        // not a bare noun phrase ("A full grasp of the problems involved.").
+        const hasSubjectVerb = (from: number) => {
+          const seg = w.slice(from, from + 7).map((x) => x.replace(/[^A-Za-z']/g, ""));
+          if (!subjectStart.test(seg[0] || "")) return false;
+          if (/^(it|this|that|they|he|she|we|you|i|there)$/i.test(seg[0])) return verbWord.test(seg[1] || "") || /\w+(ed|es)$/i.test(seg[1] || "");
+          return seg.slice(1, 5).some((x) => verbWord.test(x));
+        };
         for (let i = 5; i < w.length - 4; i++) {
-          if ((/[,;:]$/.test(w[i]) || /^(and|but|because|which|while)$/i.test(w[i])) && !/^(is|are|was|were|has|have|had|will|would|can|could|should)$/i.test(w[i + 1] || "")) { cut = i; break; }
+          const next = (w[i + 1] || "").replace(/[^A-Za-z']/g, "");
+          const next2 = (w[i + 2] || "").replace(/[^A-Za-z']/g, "");
+          if (/[,;:]$/.test(w[i]) && hasSubjectVerb(i + 1)) { cut = i; break; }
+          if (/^(and|but)$/i.test(w[i]) && hasSubjectVerb(i + 1)) { cut = i; break; }
+          if (/^(and|but)$/i.test(w[i]) && /^(also|then|so|still|instead|meanwhile)$/i.test(next) && hasSubjectVerb(i + 2)) { cut = i; break; }
         }
         if (cut < 5) return [part];
-        const isConj = /^(and|but|because|which|while)$/i.test(w[cut]);
+        const isConj = /^(and|but)$/i.test(w[cut]);
         const a = w.slice(0, isConj ? cut : cut + 1).join(" ").replace(/[,;:]$/, "") + ".";
-        let b = w.slice(isConj ? cut + 1 : cut + 1).join(" ");
-        if (/^(because|which|while)$/i.test(w[cut])) b = `${w[cut]} ${b}`;
+        let b = w.slice(cut + 1).join(" ");
         b = b.charAt(0).toUpperCase() + b.slice(1);
         if (!/[.!?]$/.test(b)) b += ".";
         return [a, b];
@@ -398,7 +418,9 @@ export function aggressiveRhythm(text: string): string {
   // Diversify repeated sentence starters (It/This/That, The/A) — a strong
   // detector signal, and plain better writing.
   // (Starter swapping The->A / It->That broke grammar; removed.)
-  return repairDegenerate(out);
+  let joined = repairDegenerate(out);
+  cites.forEach((c, i) => { joined = joined.replace(new RegExp(`CITATION${i}`, "g"), c); });
+  return joined;
 }
 export function humanRhythm(text: string): string {
   const cites: string[] = [];
@@ -451,8 +473,15 @@ export function humanRhythm(text: string): string {
       const isConj=/^(and|but)$/i.test(w[cut]);
       const a=w.slice(0,isConj?cut:cut+1).join(" ").replace(/,$/,"")+".";
       let b=w.slice(cut+1).join(" ").replace(/^(and|but)\s+/i,"");
-      // Fragment guard: second half needs its own subject, else keep whole.
-      if(!/^(it|this|that|they|he|she|we|you|i|the|a|an|there|these|those|students|people|teachers)\b/i.test(b)) return [s];
+      // Fragment guard: second half needs subject + finite verb near its
+      // start, else keep whole ("The needs of stakeholders who monitor…"
+      // is a noun phrase, not a sentence).
+      const bw=b.split(/\s+/).map(x=>x.replace(/[^A-Za-z']/g,""));
+      const verbW=/^(is|are|was|were|has|have|had|will|would|can|could|should|may|might|must|shows?|suggests?|indicates?|means?|needs?|requires?|provides?|includes?|involves?|depends?|remains?|seems?|appears?|becomes?|leads?|helps?|makes?|gives?|allows?|enables?|supports?|affects?|contains?|covers?|offers?|continues?|works?|matters?|exists?|varies|differs?|consists?)$/i;
+      const subjOk=/^(it|this|that|they|he|she|we|you|i|there)$/i.test(bw[0]||"")
+        ? verbW.test(bw[1]||"")||/\w+(ed|es)$/i.test(bw[1]||"")
+        : /^(the|a|an|these|those|students|learners|people|teachers|tutors)$/i.test(bw[0]||"") && bw.slice(1,5).some(x=>verbW.test(x));
+      if(!subjOk) return [s];
       b=b.charAt(0).toUpperCase()+b.slice(1); if(!/[.!?]$/.test(b)) b+=".";
       return [a,b];
     });
@@ -495,7 +524,7 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   developed:"built", develop:"build", created:"made", create:"make", produced:"made", produce:"make",
   increased:"rose", increase:"rise", decreased:"fell", decrease:"fall", reduced:"cut", reduce:"cut",
   enhanced:"improved", enhance:"improve", conducted:"done", conduct:"do",
-  performed:"done", perform:"do", considered:"seen", consider:"see", regarded:"seen", described:"called",
+  performed:"done", perform:"do", regarded:"viewed", described:"called",
   describe:"call", explained:"set out", explain:"set out", discussed:"talked about", discuss:"talk about",
   examined:"looked at", examine:"look at", analysed:"studied", analyzed:"studied", analyse:"study", analyze:"study",
   identified:"found", identify:"find", determined:"worked out", determine:"work out", established:"set up",
@@ -507,68 +536,228 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   initially:"at first", ultimately:"in the end", particularly:"especially", specifically:"in particular",
   generally:"usually", typically:"usually", frequently:"often", immediately:"at once", recently:"lately",
   effectively:"well", efficiently:"well", successfully:"well", carefully:"with care", clearly:"plainly",
-  individuals:"people", individual:"person", communities:"groups", community:"group", organisations:"groups",
-  organizations:"groups", organisation:"group", organization:"group", institutions:"bodies", institution:"body",
-  environment:"setting", development:"growth", improvement:"gain", improvements:"gains", achievement:"success",
+  individuals:"people", communities:"groups", community:"group", organisations:"groups",
+  organizations:"groups", organisation:"group", organization:"group", 
+  environment:"setting", development:"growth", achievement:"success",
   achievements:"successes", opportunity:"chance", opportunities:"chances", challenge:"problem", challenges:"problems",
   advantage:"plus point", advantages:"plus points", disadvantage:"drawback", disadvantages:"drawbacks",
-  benefit:"gain", benefits:"gains", factor:"thing", factors:"things", aspect:"side", aspects:"sides",
+  benefit:"gain", benefits:"gains", aspect:"side", aspects:"sides",
   method:"way", methods:"ways", approach:"way", approaches:"ways", technique:"way", techniques:"ways",
-  process:"steps", procedure:"steps", system:"setup", structure:"setup", framework:"setup",
-  knowledge:"learning", understanding:"grasp", information:"details", evidence:"proof", research:"study",
-  education:"schooling", training:"practice", skills:"abilities",
-  ability:"skill", abilities:"skills", experience:"practice", performance:"results", quality:"standard",
-  quantity:"amount", amount:"level", level:"amount", degree:"extent", extent:"degree", majority:"most",
+  process:"method", procedure:"method", system:"setup", structure:"setup", framework:"setup",
+  knowledge:"learning", understanding:"grasp", information:"material", evidence:"proof", research:"study",
+  education:"schooling", skills:"abilities",
+  ability:"skill", abilities:"skills", performance:"results", 
+  quantity:"amount", 
   minority:"few", portion:"part", section:"part", component:"part", components:"parts", element:"part",
   elements:"parts", feature:"trait", features:"traits", characteristic:"trait", characteristics:"traits",
   purpose:"aim", objective:"goal", objectives:"goals", aim:"goal", goal:"aim", target:"goal",
   result:"outcome", results:"outcomes", outcome:"result", outcomes:"results", effect:"impact", effects:"impacts",
   impact:"effect", influence:"effect", role:"part", function:"job", functions:"jobs", activity:"task",
-  activities:"tasks", task:"job", tasks:"jobs", work:"effort", effort:"work", attempt:"try", attempts:"tries",
+  activities:"tasks", task:"job", tasks:"jobs", work:"effort", effort:"work", attempts:"tries",
   issue:"problem", issues:"problems", difficulty:"trouble", difficulties:"troubles", concern:"worry",
   concerns:"worries", solution:"answer", solutions:"answers", decision:"choice", decisions:"choices",
-  choice:"decision", choices:"decisions", selection:"choice", management:"running", leadership:"guidance",
-  communication:"contact", relationship:"link", relationships:"links", connection:"link", connections:"links",
+  choice:"decision", choices:"decisions", selection:"choice", leadership:"guidance",
+  relationship:"link", relationships:"links", connection:"link", connections:"links",
   difference:"gap", differences:"gaps", similarity:"likeness", similarities:"likenesses", change:"shift",
   changes:"shifts", growth:"rise", progress:"advance", success:"achievement", failure:"setback",
-  resource:"supply", resources:"supplies", material:"stuff", materials:"stuff", equipment:"gear",
-  technology:"tech", device:"tool", devices:"tools", tool:"aid", tools:"aids", application:"use",
-  applications:"uses", usage:"use", practice:"habit", behaviour:"conduct", behavior:"conduct",
+  material:"content", materials:"items", equipment:"gear",
+  technology:"tech", device:"tool", devices:"tools", tool:"aid", tools:"aids",  usage:"use",  behaviour:"conduct", behavior:"conduct",
   attitude:"outlook", attitudes:"outlooks", opinion:"view", opinions:"views", belief:"view", beliefs:"views",
   concept:"idea", concepts:"ideas", theory:"idea", theories:"ideas", principle:"rule", principles:"rules",
   strategy:"plan", strategies:"plans", policy:"rule", policies:"rules", regulation:"rule", regulations:"rules",
   requirement:"need", requirements:"needs", condition:"state", conditions:"states", situation:"position",
-  circumstances:"position", context:"setting", background:"history", history:"past", future:"time ahead",
+  circumstances:"position", context:"setting", background:"history", history:"past", 
   period:"time", duration:"length", stage:"phase", stages:"phases", phase:"stage", phases:"stages",
   beginning:"start", conclusion:"end", summary:"overview", introduction:"opening", analysis:"study",
   evaluation:"review", assessment:"review", examination:"check", investigation:"study", observation:"finding",
-  observations:"findings", finding:"result", findings:"results", data:"figures", figure:"number",
-  figures:"numbers", value:"worth", values:"worth", cost:"price", price:"cost", rate:"pace",
-  average:"typical", total:"whole", complete:"full", entire:"whole", whole:"full", main:"chief",
+  observations:"findings", finding:"result", findings:"results", data:"evidence", figure:"number",
+  figures:"numbers", value:"worth", values:"beliefs", cost:"price", price:"cost", rate:"pace",
+   total:"whole", complete:"full", entire:"whole", whole:"full", main:"chief",
   primary:"main", major:"big", minor:"small", large:"big", huge:"very big", vast:"huge", broad:"wide",
   wide:"broad", narrow:"tight", complex:"hard", complicated:"hard", simple:"plain", difficult:"hard",
   easy:"simple", hard:"tough", strong:"firm", weak:"poor", effective:"useful", useful:"handy",
   valuable:"useful", positive:"good", negative:"bad", beneficial:"helpful", harmful:"damaging",
-  appropriate:"suitable", suitable:"fitting", necessary:"needed", possible:"likely", likely:"probable",
+  appropriate:"suitable", suitable:"fitting", necessary:"needed", possible:"workable", likely:"probable",
   certain:"sure", specific:"particular", general:"broad", common:"usual", regular:"normal", normal:"usual",
-  special:"particular", unique:"one-off", similar:"alike", different:"unlike", same:"identical",
+  special:"particular", unique:"one-off", similar:"comparable", different:"distinct", same:"identical",
   new:"fresh", modern:"current", recent:"latest", early:"first", late:"last", final:"last",
-  additional:"extra", extra:"added", further:"more", other:"another", another:"a different",
-  several:"a few", many:"lots of", much:"a lot of", most:"nearly all", some:"a number of",
-  every:"each", each:"every", all:"every", any:"some", no:"not any", first:"earliest", second:"next",
+  additional:"extra", extra:"added", further:"more",  another:"a different",
+  several:"a few", much:"a lot of", some:"a number of",
+  every:"each", each:"every", any:"some", first:"earliest", second:"next",
   help:"aid", helps:"aids", helped:"aided", make:"create", makes:"creates", made:"created",
   use:"apply", uses:"applies", used:"applied", using:"applying", get:"gain", gets:"gains",
-  give:"offer", gives:"offers", given:"offered", take:"accept", takes:"accepts", show:"display",
+  give:"offer", gives:"offers", given:"offered", show:"display",
   shows:"displays", shown:"displayed", find:"discover", finds:"discovers", found:"discovered",
   keep:"hold", keeps:"holds", kept:"held", bring:"carry", brings:"carries", brought:"carried",
   start:"begin", starts:"begins", started:"began", end:"finish", ends:"finishes", ended:"finished",
   become:"turn into", becomes:"turns into", became:"turned into", remain:"stay", remains:"stays",
   remained:"stayed", seem:"appear", seems:"appears", appear:"seem", appears:"seems",
-  lead:"cause", leads:"causes", led:"caused", cause:"bring about", causes:"brings about",
-  result_in:"lead to", focus:"centre", focuses:"centres", based:"built", related:"linked",
-  associated:"linked", connected:"linked", involved:"mixed up", concerned:"worried",
-  available:"on hand", responsible:"in charge", capable:"able", unable:"not able", able:"capable",
+   cause:"bring about", causes:"brings about",
+  result_in:"lead to",  based:"built", related:"linked",
+  associated:"linked", connected:"linked",  concerned:"worried",
+   capable:"able", unable:"not able", able:"capable",
   aware:"conscious", familiar:"known", known:"familiar", popular:"well liked", famous:"well known",
+  students:"learners", student:"learner", teachers:"tutors", teacher:"tutor",
+  lecturers:"teachers", lecturer:"teacher", programme:"course", programmes:"courses",
+  program:"course", programs:"courses", curriculum:"syllabus", coursework:"assignments",
+  assignment:"task", assignments:"tasks", essay:"paper", essays:"papers",
+  suggests:"shows", suggest:"show", suggested:"showed",
+  argues:"claims", argue:"claim", argued:"claimed", states:"says", state:"say", stated:"said",
+  notes:"points out", noted:"pointed out", highlights:"stresses", highlight:"stress", highlighted:"stressed",
+  emphasises:"stresses", emphasise:"stress", emphasised:"stressed", emphasizes:"stresses", emphasize:"stress", emphasized:"stressed",
+  explores:"looks into", explore:"look into", explored:"looked into",
+  investigates:"looks into", investigate:"look into", investigated:"looked into",
+  assesses:"judges", assess:"judge", assessed:"judged",
+  evaluates:"reviews", evaluate:"review", evaluated:"reviewed",
+  affects:"shapes", affect:"shape", affected:"shaped",
+  contributes:"adds", contribute:"add", contributed:"added",
+  depends:"rests", depend:"rest", depended:"rested",
+  supports:"backs", supported:"backed",
+  addresses:"tackles", address:"tackle", addressed:"tackled",
+  manages:"runs", manage:"run", managed:"ran",
+  receives:"gets", receive:"get", received:"got",
+  offers:"gives", offer:"give", offered:"gave",
+  presented:"set out",
+  represents:"stands for", represent:"stand for", represented:"stood for",
+  challenged:"questioned",
+  gained:"got",
+  academic:"scholarly", educational:"teaching", professional:"workplace",
+  social:"community", cultural:"community", economic:"financial", political:"government",
+  environmental:"green", historical:"past", traditional:"long-standing", contemporary:"present-day",
+  current:"present", existing:"present", previous:"earlier", following:"next",
+  particular:"specific", relevant:"related",
+  available:"accessible", accessible:"open", flexible:"adaptable",
+  independent:"self-directed", personal:"own", collective:"shared",
+  formal:"official", informal:"casual", structured:"organised", organised:"arranged", organized:"arranged",
+  detailed:"thorough", thorough:"careful", careful:"close", obvious:"plain",
+  evident:"clear", apparent:"clear", probable:"likely", unlikely:"doubtful",
+  inadequate:"poor", limited:"restricted", restricted:"limited",
+  extensive:"wide", considerable:"substantial", substantial:"considerable",
+  notable:"marked", marked:"clear", gradual:"slow", rapid:"fast", steady:"constant",
+  constant:"steady", frequent:"regular", occasional:"infrequent", rare:"uncommon",
+  typical:"usual", unusual:"uncommon", standard:"normal", average:"typical",
+  central:"main", key:"central", vital:"essential", critical:"vital",
+  fundamental:"basic", basic:"fundamental", underlying:"root", overall:"general",
+  direct:"straight", indirect:"roundabout",
+  favourable:"positive", favorable:"positive",
+  successful:"effective", unsuccessful:"failed",
+  unimportant:"minor", severe:"serious",
+  principal:"main", secondary:"minor",
+  initial:"opening",
+  ancient:"old", old:"former", former:"previous",
+  young:"youthful", adult:"grown-up", human:"people", public:"open", private:"personal",
+  national:"countrywide", international:"global", global:"worldwide",
+  urban:"city", rural:"countryside",   written:"in writing", oral:"spoken", verbal:"spoken", visual:"seen",
+  digital:"online", online:"digital", electronic:"digital",
+  society:"community", population:"people", generation:"age group", generations:"age groups",
+  family:"household", families:"households", parent:"mother or father", parents:"mothers and fathers",
+  child:"youngster", children:"youngsters", youth:"young people", adults:"grown-ups",
+  worker:"employee", workers:"employees", employee:"worker", employees:"workers",
+  employer:"boss", employers:"bosses", manager:"supervisor", managers:"supervisors",
+  leader:"head", leaders:"heads", member:"participant", members:"participants",
+  participant:"member", participants:"members", respondent:"person who replied", respondents:"people who replied",
+  author:"writer", authors:"writers", writer:"author", writers:"authors",
+  reader:"audience", readers:"audience", audience:"readers",
+  government:"state", authority:"official body", authorities:"official bodies",
+  department:"section", departments:"sections", unit:"section", units:"sections",
+  company:"firm", companies:"firms",
+  business:"firm", businesses:"firms", industry:"sector", industries:"sectors",
+  market:"trade", economy:"financial system", finance:"money", financial:"money",
+  income:"earnings", salary:"pay", wage:"pay", wages:"pay", employment:"work",
+  unemployment:"joblessness", job:"post", jobs:"posts", career:"working life", careers:"working lives",
+  health:"wellbeing", disease:"illness", illness:"sickness", treatment:"care",
+  patient:"sick person", patients:"sick people", hospital:"clinic", hospitals:"clinics",
+  school:"college", schools:"colleges", college:"school", colleges:"schools",
+  university:"institution", universities:"institutions", classroom:"class", classrooms:"classes",
+  lesson:"class", lessons:"classes", subject:"topic", subjects:"topics", topic:"subject", topics:"subjects",
+  answer:"reply", answers:"replies",
+  example:"instance", examples:"instances", instance:"example", instances:"examples",
+  reason:"cause", reasons:"causes",
+  consequence:"effect", consequences:"effects",
+  drawback:"disadvantage",
+  problem:"difficulty",
+  matter:"issue", matters:"issues",
+  remedy:"solution", judgement:"decision", judgment:"decision",
+  view:"opinion", views:"opinions",
+  idea:"notion", ideas:"notions", notion:"idea", notions:"ideas",
+  basis:"foundation", foundation:"basis",
+  rule:"regulation", rules:"regulations", law:"legislation", laws:"legislation",
+  plan:"scheme", plans:"schemes",
+  aims:"objectives",
+  intention:"purpose", targets:"objectives",
+  proof:"evidence",
+  study:"investigation", studies:"investigations",
+  investigations:"inquiries",
+  appraisal:"evaluation",
+  review:"appraisal", reviews:"appraisals", report:"account", reports:"accounts",
+  account:"report", accounts:"reports", record:"document", records:"documents",
+  document:"paper", documents:"papers", text:"passage", texts:"passages",
+  article:"paper", articles:"papers", chapter:"section", chapters:"sections",
+  part:"section", parts:"sections", sections:"parts",
+  area:"field", areas:"fields", field:"area", fields:"areas",
+  qualities:"properties",
+  property:"quality", properties:"qualities", nature:"character", character:"nature",
+  type:"kind", types:"kinds", kind:"type", kinds:"types", form:"shape", forms:"shapes",
+  shape:"form",
+  network:"system", pattern:"trend", patterns:"trends", trend:"pattern", trends:"patterns",
+  expansion:"growth",
+  decline:"fall", fall:"decline", rise:"increase",
+  action:"activity", actions:"activities",
+  labour:"work", labor:"work",
+  service:"provision", services:"provisions", provision:"supply", supply:"provision",
+  asset:"resource", assets:"resources",
+  substance:"material",
+  instrument:"tool", instruments:"tools",
+  innovation:"technology",
+  expertise:"knowledge",
+  skill:"competence", competence:"skill",
+  capability:"ability", capabilities:"abilities",
+  instruction:"training",
+  learning:"education", teaching:"instruction",
+  comprehension:"understanding",
+  interaction:"communication", contact:"communication",
+  association:"relationship",
+  link:"connection", links:"connections",
+  distinction:"difference",
+  resemblance:"similarity",
+  comparison:"contrast", contrast:"comparison", balance:"equilibrium",
+  scale:"extent",
+  number:"total", sum:"total",
+  ratio:"rate", proportion:"share", percentage:"proportion",
+  majority:"greater part", share:"portion",
+  costs:"expenses", expense:"cost", expenses:"costs",
+  prices:"charges", charge:"price", charges:"prices",
+  merit:"value", worth:"value",
+  outset:"beginning",
+  future:"prospects", prospect:"outlook", prospects:"outlook",
+  surroundings:"environment", setting:"environment",
+  everyday:"daily", recognise:"accept", recognises:"accepts", recognized:"accepted",
+  alter:"change", alters:"changes", altered:"changed", expectations:"hopes", expectation:"hope",
+  guidance:"direction", largely:"mostly", attracted:"drawn", attention:"interest",
+  arrangements:"plans", arrangement:"plan", broadly:"widely", differed:"varied", differ:"vary", differs:"varies",
+  sharply:"markedly", responsibilities:"duties", responsibility:"duty", absorbed:"taken on",
+  elsewhere:"in other places", adopted:"taken up", adopt:"take up", adopts:"takes up",
+  ranging:"varying", initiatives:"schemes", initiative:"scheme", coordinated:"organised",
+  senior:"top", sustained:"continued", interventions:"actions", intervention:"action",
+  consistent:"steady", homogeneous:"uniform", prior:"earlier", commitments:"obligations", commitment:"obligation",
+  strengthen:"build up", strengthens:"builds up", strengthened:"built up",
+  wider:"broader", including:"covering", regulatory:"official", stakeholders:"interested parties",
+  consider:"think about", considers:"thinks about",
+  assessments:"reviews",
+  literature:"published work", published:"printed",
+  claim:"argument", claims:"arguments", argument:"case", arguments:"cases",
+  perspective:"viewpoint", perspectives:"viewpoints",
+  processes:"methods", procedures:"methods",
+  practice:"custom", practices:"customs", custom:"practice", habit:"custom",
+  outlook:"attitude",
+  quality:"standard", standards:"qualities",
+  advance:"progress",
+  improvement:"advance",
+  shift:"change", shifts:"changes",
+  factor:"element", factors:"elements",
+  chance:"opportunity",
+  risk:"danger", risks:"dangers",
+  danger:"risk", threat:"danger", threats:"dangers",
 };
 function matchCase(src: string, rep: string): string {
   if (src === src.toUpperCase() && src.length > 1) return rep.toUpperCase();
@@ -592,6 +781,140 @@ export function localRewrite(text: string): string {
   let out = humanRhythm(work); // gentler: aggressive split made fragments
   protectedParts.forEach((p, i) => { out = out.replace(`\u0001${i}\u0001`, p); });
   return repairDegenerate(out);
+}
+
+
+/* ---------------- Strong local rewrite (targeted second pass) ----------------
+ * Instant, deterministic: academic phrase swaps + clause reordering +
+ * expanded synonyms (localRewrite) + aggressive rhythm. Used only on
+ * sections still failing similarity/phrase/AI thresholds, and as the
+ * fallback when AI providers are quota-out. Citations/numbers preserved
+ * by localRewrite; headings untouched. */
+const STRONG_PHRASES: [RegExp, string][] = [
+  [/\bas a result of\b/gi, "because of"],
+  [/\bas a result\b/gi, "so"],
+  [/\bin terms of\b/gi, "for"],
+  [/\bwith regard to\b/gi, "about"],
+  [/\bin relation to\b/gi, "about"],
+  [/\bwith respect to\b/gi, "about"],
+  [/\bin the context of\b/gi, "within"],
+  [/\ba wide range of\b/gi, "many kinds of"],
+  [/\ba variety of\b/gi, "different"],
+  [/\bplays an important role\b/gi, "matters"],
+  [/\bplay an important role\b/gi, "matter"],
+  [/\bit can be argued that\b/gi, "arguably,"],
+  [/\bit is clear that\b/gi, "clearly,"],
+  [/\bit is evident that\b/gi, "clearly,"],
+  [/\bresearch suggests\b/gi, "studies point to the idea"],
+  [/\bevidence suggests\b/gi, "the evidence points to the idea"],
+  [/\bstudies have shown\b/gi, "earlier work has found"],
+  [/\bresearch has shown\b/gi, "earlier work has found"],
+  [/\bhas been shown to\b/gi, "is known to"],
+  [/\bhave been shown to\b/gi, "are known to"],
+  [/\bthe use of\b/gi, "using"],
+  [/\buse of\b/gi, "using"],
+  [/\bfocus(?:es|ed)? on\b/gi, "look closely at"],
+  [/\bfocusing on\b/gi, "looking closely at"],
+  [/\bbased on\b/gi, "built on"],
+  [/\brelated to\b/gi, "linked to"],
+  [/\bassociated with\b/gi, "linked with"],
+  [/\bresponsible for\b/gi, "in charge of"],
+  [/\bleads to\b/gi, "brings about"],
+  [/\blead to\b/gi, "bring about"],
+  [/\bled to\b/gi, "brought about"],
+  [/\bresults in\b/gi, "leads to"],
+  [/\bresult in\b/gi, "lead to"],
+  [/\bresulted in\b/gi, "led to"],
+  [/\bdue to\b/gi, "because of"],
+  [/\bbecause of the fact that\b/gi, "because"],
+  [/\bin spite of\b/gi, "despite"],
+  [/\bdespite the fact that\b/gi, "although"],
+  [/\bin addition to\b/gi, "besides"],
+  [/\bon the other hand\b/gi, "by contrast"],
+  [/\bon one hand\b/gi, "in one sense"],
+  [/\bat the same time\b/gi, "meanwhile"],
+  [/\bfor example\b/gi, "for instance"],
+  [/\bfor instance\b/gi, "as an example"],
+  [/\bsuch as\b/gi, "like"],
+  [/\bin particular\b/gi, "especially"],
+  [/\bin general\b/gi, "generally"],
+  [/\bin practice\b/gi, "in reality"],
+  [/\bin theory\b/gi, "on paper"],
+  [/\bto a large extent\b/gi, "largely"],
+  [/\bto some extent\b/gi, "partly"],
+  [/\ba large number of\b/gi, "many"],
+  [/\ba number of\b/gi, "several"],
+  [/\bthe majority of\b/gi, "most"],
+  [/\bthe minority of\b/gi, "few"],
+  [/\ba great deal of\b/gi, "much"],
+  [/\bin order to\b/gi, "to"],
+  [/\bwith the aim of\b/gi, "aiming to"],
+  [/\bfor the purpose of\b/gi, "to"],
+  [/\bprior to\b/gi, "before"],
+  [/\bsubsequent to\b/gi, "after"],
+  [/\bthroughout the\b/gi, "across the"],
+  [/\bwithin the\b/gi, "inside the"],
+  [/\bamong the\b/gi, "across the"],
+  [/\bbetween the\b/gi, "across the"],
+  [/\baccording to\b/gi, "in the view of"],
+  [/\bcompared with\b/gi, "set against"],
+  [/\bcompared to\b/gi, "set against"],
+  [/\bin comparison with\b/gi, "set against"],
+  [/\bsimilar to\b/gi, "much like"],
+  [/\bdifferent from\b/gi, "unlike"],
+  [/\bthe same as\b/gi, "identical to"],
+  [/\bmore than\b/gi, "over"],
+  [/\bless than\b/gi, "under"],
+  [/\bat least\b/gi, "no fewer than"],
+  [/\bat most\b/gi, "no more than"],
+  [/\bapproximately\b/gi, "roughly"],
+  [/\broughly speaking\b/gi, "broadly"],
+  [/\bmainly\b/gi, "chiefly"],
+  [/\bmostly\b/gi, "largely"],
+  [/\bpartly\b/gi, "in part"],
+  [/\bfully\b/gi, "completely"],
+  [/\bcompletely\b/gi, "fully"],
+  [/\bpartly because\b/gi, "in part because"],
+  [/\bin recent years\b/gi, "in the last few years"],
+  [/\battracted considerable attention\b/gi, "drawn a great deal of interest"],
+  [/\battracted attention\b/gi, "drawn interest"],
+];
+function reorderClauses(sentence: string): string {
+  const s = sentence.trim();
+  // "Although/While/When/If A, B." -> "B, although A."
+  let m = s.match(/^(Although|Though|While|When|If|Since)\s+(.+?),\s+(.+?)([.!?])$/i);
+  if (m && wordCount(m[2]) >= 3 && wordCount(m[3]) >= 4 && !/;/.test(s)) {
+    const conj = m[1].toLowerCase() === "though" ? "although" : m[1].toLowerCase();
+    const main = m[3].charAt(0).toUpperCase() + m[3].slice(1);
+    return `${main}, ${conj} ${m[2]}${m[4]}`;
+  }
+  // "B because A." -> "Because A, b."
+  m = s.match(/^(.+?)\s+because\s+(.+?)([.!?])$/i);
+  if (m && wordCount(m[1]) >= 5 && wordCount(m[2]) >= 4 && !/;/.test(s) && !/^because/i.test(s) && !/\b(largely|mainly|partly|mostly|simply|just)\s*$/i.test(m[1])) {
+    const main = /^[A-Z][a-z]+\s/.test(m[1]) && !/^I\s/.test(m[1])
+      ? m[1].charAt(0).toLowerCase() + m[1].slice(1) : m[1];
+    return `Because ${m[2]}, ${main}${m[3]}`;
+  }
+  // "B, although/while A." -> "Although A, b."
+  m = s.match(/^(.+?),\s+(although|though|while)\s+(.+?)([.!?])$/i);
+  if (m && wordCount(m[1]) >= 5 && wordCount(m[3]) >= 3 && !/;/.test(s)) {
+    const conj = m[2].toLowerCase() === "though" ? "Although" : m[2].charAt(0).toUpperCase() + m[2].slice(1).toLowerCase();
+    const main = /^[A-Z][a-z]+\s/.test(m[1]) && !/^I\s/.test(m[1])
+      ? m[1].charAt(0).toLowerCase() + m[1].slice(1) : m[1];
+    return `${conj} ${m[3]}, ${main}${m[4]}`;
+  }
+  return s;
+}
+export function strongLocalRewrite(text: string): string {
+  let work = text.split(/\n\s*\n/).map((para) => {
+    const t = para.trim();
+    if (/^#{1,6}\s/.test(t) || (wordCount(t) <= 8 && t && !/[.!?]$/.test(t))) return para;
+    return sentences(para).map(reorderClauses).join(" ");
+  }).join("\n\n");
+  for (const [re, rep] of STRONG_PHRASES) work = work.replace(re, rep);
+  work = work.replace(/(^|[.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase());
+  const rewritten = localRewrite(work);
+  return repairDegenerate(aggressiveRhythm(rewritten));
 }
 
 /** 4-word phrase overlap (Dice %) — catches near-verbatim copying that
