@@ -31,7 +31,7 @@ import {
 } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
 import type { DetectResult, SimilarityResult } from "@/lib/text";
-import { wordCount, sentences, repairDegenerate, strongLocalRewrite, similarity as localSimilarity, phraseSimilarity } from "@/lib/text";
+import { wordCount, sentences, repairDegenerate, aggressiveRhythm, strongLocalRewrite, similarity as localSimilarity, phraseSimilarity } from "@/lib/text";
 import { PROMPT_LIBRARY, PROMPT_CATEGORIES, searchPrompts } from "@/lib/prompts";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
@@ -167,7 +167,7 @@ async function rewriteSinglePass(
       // One attempt only, short deadline: waiting on quota-out providers
       // was the slow part. Local strong rewrite is instant fallback.
       if (!signal.aborted && Date.now() < deadline) {
-        const budget = Math.max(4000, Math.min(14000, deadline - Date.now()));
+        const budget = Math.max(4000, Math.min(8000, deadline - Date.now()));
         const r = await postJson("/api/humanize", { text: sec, tone, level }, budget, signal);
         if (r.ok && typeof r.data.result === "string" && (r.data.result as string).trim()
             && r.data.provider !== "fallback" && Number(r.data.failedSections ?? 0) === 0) {
@@ -226,6 +226,8 @@ function targetedSecondPass(sections: string[], outputs: string[]): { outputs: s
       strongLocalRewrite(orig, 4),
       strongLocalRewrite(strongLocalRewrite(orig, 2), 3),
       strongLocalRewrite(strongLocalRewrite(orig, 3), 4),
+      aggressiveRhythm(strongLocalRewrite(orig, 2)),
+      aggressiveRhythm(aggressiveRhythm(strongLocalRewrite(orig, 3))),
     ];
     for (const cand of candidates) {
       if (bm.sim < 65 && bm.phrase < 15 && bm.ai < 20) break;
