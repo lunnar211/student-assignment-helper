@@ -59,7 +59,7 @@ async function tryGroq(
           Authorization: `Bearer ${groqKey}`,
         },
         body: JSON.stringify({
-          model: attempt===0?(process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile"):"openai/gpt-oss-120b",
+          model: attempt===0?(process.env.GROQ_MODEL ?? "openai/gpt-oss-20b"):"openai/gpt-oss-120b",
           messages: [
             {
               role: "system",
@@ -183,7 +183,7 @@ async function tryOpenAICompat(url:string,key:string|undefined,model:string,prom
     return d.choices?.[0]?.message?.content?.trim()||null;
   }catch{return null;}
 }
-const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct",p,m,t);
+const tryNvidia=async(p:string,m:number,t:number)=>{const models=[process.env.NVIDIA_MODEL??"qwen/qwen3-next-80b-a3b-instruct","openai/gpt-oss-20b","nvidia/nemotron-3.5-lightning-30b-a3b"];try{return await Promise.any(models.map(async model=>{const r=await tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,model,p,m,t);if(!r)throw new Error(model);return r;}));}catch{return null;}};
 const tryHuggingFace=(p:string,m:number,t:number)=>tryOpenAICompat("https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct",p,m,t);
 const tryMiniCPM=(p:string,m:number,t:number)=>tryOpenAICompat(process.env.MINICPM_API_URL??"https://api.modelbest.ai/v1/chat/completions",process.env.MINICPM_API_KEY,process.env.MINICPM_MODEL??"MiniCPM-o-5_5",p,m,t);
 const tryXAI=(p:string,m:number,t:number)=>tryOpenAICompat("https://api.x.ai/v1/chat/completions",process.env.XAI_API_KEY,process.env.XAI_MODEL??"grok-4.3",p,m,t);
@@ -376,7 +376,7 @@ export function providerStatus(){return {configured:configuredProviders(),chain:
 /** Safe diagnostics: status codes only, never key values. */
 export async function pingProviders(){
   const tests:[string,string,string|undefined,string][]=[
-    ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"llama-3.3-70b-versatile"],
+    ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"openai/gpt-oss-20b"],
     ["openrouter","https://openrouter.ai/api/v1/chat/completions",process.env.OPENROUTER_API_KEY,"openrouter/free"],
     ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct"],
     ["huggingface","https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct"],
