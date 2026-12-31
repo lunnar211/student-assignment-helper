@@ -115,7 +115,7 @@ export async function POST(req:Request){
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Extra passes on sections still scoring >=18, target avg <20.
- for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<12000;pass++){
+ for(let pass=2;pass<=maxPass&&[...providersUsed].some(p=>p!=="local-rhythm")&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<12000;pass++){ // quota out -> local only, extra passes just burn time
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.filter(bi=>ensembleDetect(outputs[bi]).avgAi>=12).slice(0,Math.max(1,Math.ceil(proseIdx.length*0.75)));
    if(!redo.length)break;

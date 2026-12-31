@@ -194,12 +194,12 @@ export function configuredProviders():string[]{return ["GROQ_API_KEY","GEMINI_AP
 async function tryPollinations(prompt: string, temperature: number): Promise<string | null> {
   // gen.pollinations.ai OpenAI-compatible POST (GET text.pollinations.ai
   // free limit is per-network and long prompts break URL length).
-  for (const model of ["openai-fast","openai"]) {
+  for (const model of ["openai-fast"]) {
     try {
       const res = await fetch("https://gen.pollinations.ai/v1/chat/completions", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model, messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: prompt }], temperature }),
-        signal: AbortSignal.timeout(9000),
+        signal: AbortSignal.timeout(6000),
       });
       if (!res.ok) continue;
       const d = await res.json() as { choices?: { message?: { content?: string } }[] };
@@ -217,6 +217,10 @@ async function tryPollinations(prompt: string, temperature: number): Promise<str
  * for privacy (free plan stores content by default).
  */
 const promptCache=new Map<string,{text:string;provider:AIProvider;at:number}>();
+/** Circuit breaker: quota-out providers (429/402) fail in ~100ms but were
+ *  re-raced for every section, and Pollinations then burned ~10s each.
+ *  Remember failures for 90s and skip straight to local fallback. */
+const providerDownUntil=new Map<string,number>();
 export async function generateText(
   prompt: string,
   opts: GenerateOptions = {},
@@ -227,7 +231,7 @@ export async function generateText(
   const hit=promptCache.get(ck); if(hit&&Date.now()-hit.at<600000) return {text:hit.text,provider:hit.provider};
   const out=await Promise.race([
     generateTextInner(prompt, opts),
-    sleep(10000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
+    sleep(8000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
   ]);
   if(out.provider!=="fallback"){ if(promptCache.size>200)promptCache.clear(); promptCache.set(ck,{...out,at:Date.now()}); }
   return out;
@@ -257,10 +261,12 @@ async function generateTextInner(
   // Parallel race: every configured safe provider at once, fastest wins.
   // Unconfigured providers are skipped instantly (no timeout burn).
   const envFor:Record<string,string|undefined>={groq:process.env.GROQ_API_KEY,gemini:process.env.GEMINI_API_KEY,openrouter:process.env.OPENROUTER_API_KEY,nvidia:process.env.NVIDIA_API_KEY,huggingface:process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,cloudflare:process.env.CLOUDFLARE_API_TOKEN,minicpm:process.env.MINICPM_API_KEY,xai:process.env.XAI_API_KEY};
-  const keyed = ordered.filter(([p])=>p!=="pollinations"&&envFor[p]);
-  const racers = keyed.map(async ([provider,fn])=>{ const text=await fn(); if(!text) throw new Error(provider); return {text,provider}; });
-  // Pollinations hedged in after 4s only if keyed providers are slow.
-  racers.push(sleep(2500).then(async()=>{ const text=await tryPollinations(prompt,temperature); if(!text) throw new Error("pollinations"); return {text,provider:"pollinations" as AIProvider}; }));
+  const now=Date.now();
+  const keyed = ordered.filter(([p])=>p!=="pollinations"&&envFor[p]&&(providerDownUntil.get(p)??0)<now);
+  const racers = keyed.map(async ([provider,fn])=>{ const text=await fn(); if(!text){providerDownUntil.set(provider,Date.now()+90000); throw new Error(provider);} return {text,provider}; });
+  if((providerDownUntil.get("pollinations")??0)<now)
+    racers.push(sleep(keyed.length?1500:0).then(async()=>{ const text=await tryPollinations(prompt,temperature); if(!text){providerDownUntil.set("pollinations",Date.now()+90000); throw new Error("pollinations");} return {text,provider:"pollinations" as AIProvider}; }));
+  if(!racers.length) return { text: FALLBACK_TEXT, provider: "fallback" };
   try { return await Promise.any(racers); } catch { return { text: FALLBACK_TEXT, provider: "fallback" }; }
 }
 
