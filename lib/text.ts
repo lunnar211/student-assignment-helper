@@ -413,9 +413,13 @@ export function aggressiveRhythm(text: string): string {
         // not a bare noun phrase ("A full grasp of the problems involved.").
         const hasSubjectVerb = (from: number) => {
           const seg = w.slice(from, from + 7).map((x) => x.replace(/[^A-Za-z']/g, ""));
-          if (!subjectStart.test(seg[0] || "")) return false;
-          if (/^(it|this|that|they|he|she|we|you|i|there)$/i.test(seg[0])) return verbWord.test(seg[1] || "") || /\w+(ed|es)$/i.test(seg[1] || "");
-          return seg.slice(1, 5).some((x) => verbWord.test(x));
+          const s0 = (seg[0] || "").toLowerCase();
+          if (!s0 || /^(because|which|while|including|although|when|if|since|as|with|without|for|to|of|in|on|at|by|from|and|but|or)$/.test(s0)) return false;
+          if (/^(it|this|that|they|he|she|we|you|i|there)$/.test(s0)) return verbWord.test(seg[1] || "") || /\w+(ed|es)$/i.test(seg[1] || "");
+          if (subjectStart.test(seg[0])) return seg.slice(1, 5).some((x) => verbWord.test(x));
+          // Generic noun-phrase subject: a content word followed within
+          // 4 words by a finite verb ("teachers in Nepal report...").
+          return s0.length > 2 && seg.slice(1, 5).some((x) => verbWord.test(x) || /\w+(ed|es)$/i.test(x));
         };
         for (let i = 5; i < w.length - 4; i++) {
           const next = (w[i + 1] || "").replace(/[^A-Za-z']/g, "");
@@ -982,6 +986,16 @@ Object.assign(LOCAL_SYNONYMS, {
   resistance:"opposition", resist:"oppose", magic:"miracle",
   solution:"answer", threat:"danger", harmful:"damaging",
   unequal:"unfair", clearly:"plainly",
+  participation:"involvement", institutions:"schools", institution:"school",
+  implementation:"delivery",
+  investigations:"studies", investigation:"study", considerably:"greatly",
+  substantially:"greatly", utilisation:"use",
+  utilization:"use", administration:"management", administrations:"managements",
+  concentration:"focus", explanation:"account",
+  explanations:"accounts", description:"account", descriptions:"accounts",
+  introductions:"openings", conclusions:"endings", discussion:"debate", discussions:"debates",
+  recognition:"acceptance",
+  satisfaction:"contentment",
 });
 
 /* Round-2/3 alternative choices: applying the SAME deterministic rewrite
@@ -1113,10 +1127,28 @@ function inflect(rep: string, form: "plural" | "past" | "ing" | "ly" | "er" | "e
 /** Synonym lookup with morphology: studies->investigations, improving->
  *  enhancing, quickly->swiftly via base-form lookup. Round >= 2 prefers
  *  ALT choices so a re-rewrite from the original actually differs. */
-function synonymFor(word: string, round: number): string | null {
+function synonymFor(word: string, round: number, occurrence = 0): string | null {
   const lower = word.toLowerCase();
-  const maps = round === 3 ? [LOCAL_SYNONYMS, ALT_SYNONYMS] : round >= 4 ? [ALT_SYNONYMS] : round >= 2 ? [ALT_SYNONYMS, LOCAL_SYNONYMS] : [LOCAL_SYNONYMS];
-  for (const m of maps) if (m[lower]) return m[lower];
+  // Rounds >=4 mix both maps by word hash (seeded by round): ALT alone has
+  // low coverage (similarity ~78), LOCAL alone repeats round 1. The mix
+  // gives each later round genuinely different choices at full coverage.
+  let maps: Record<string,string>[];
+  if (round >= 4) {
+    let h = round * 31;
+    for (const ch of lower) h = (h * 33 + ch.charCodeAt(0)) >>> 0;
+    maps = h % 2 === 0 ? [ALT_SYNONYMS, LOCAL_SYNONYMS] : [LOCAL_SYNONYMS, ALT_SYNONYMS];
+  } else maps = round === 3 ? [LOCAL_SYNONYMS, ALT_SYNONYMS] : round >= 2 ? [ALT_SYNONYMS, LOCAL_SYNONYMS] : [LOCAL_SYNONYMS];
+  // Alternate synonym choice per occurrence: mapping every "students" to
+  // the same replacement crushes word variety (a detector signal) and
+  // reads like a template. Odd occurrences take the other map's choice.
+  if (occurrence % 2 === 1 && round === 1) maps = [ALT_SYNONYMS, LOCAL_SYNONYMS];
+  else if (occurrence % 2 === 1) maps = [maps[1] ?? maps[0], maps[0]];
+  const direct = maps.map((m) => m[lower]).filter(Boolean) as string[];
+  if (direct.length) {
+    const first = direct[0];
+    const shorter = direct.find((d) => d.length <= first.length - 4 && !d.includes(" "));
+    return shorter ?? first;
+  }
   const tries: [RegExp, string[], "plural" | "past" | "ing" | "ly" | "er" | "est"][] = [
     [/ies$/, ["y"], "plural"],
     [/ing$/, ["", "e"], "ing"],
@@ -1147,6 +1179,7 @@ function synonymFor(word: string, round: number): string | null {
 }
 
 export function localRewrite(text: string, round = 1): string {
+  const occurrenceCounts = new Map<string, number>();
   const protectedParts: string[] = [];
   let work = text.replace(/\([^)]*\d{4}[^)]*\)|\b\d+(?:[.,]\d+)?%?\b/g, (m) => {
     protectedParts.push(m); return `\u0001${protectedParts.length - 1}\u0001`;
@@ -1159,7 +1192,10 @@ export function localRewrite(text: string, round = 1): string {
     // rewriting them corrupts citations.
     if (/^[A-Z][A-Za-z'-]+,\s+[A-Z]\.\s/.test(t) || /\(\d{4}\)\s+[A-Z]/.test(t) && wordCount(t) > 8 && /^[A-Z][A-Za-z'-]+,/.test(t)) return line;
     return line.replace(/[A-Za-z][A-Za-z'-]*/g, (w) => {
-      const rep = synonymFor(w, round);
+      const key = w.toLowerCase();
+      const occ = occurrenceCounts.get(key) ?? 0;
+      occurrenceCounts.set(key, occ + 1);
+      const rep = synonymFor(w, round, occ);
       return rep ? matchCase(w, rep) : w;
     });
   }).join("\n");
@@ -1368,6 +1404,40 @@ export function varyParagraphs(text: string): string {
   }).join("\n\n");
 }
 
+/** Repeated starters (The/This/Although...) are a strong template signal.
+ *  Rotate safe equivalents after the second use of the same starter. */
+export function diversifyStarters(text: string): string {
+  const counts = new Map<string, number>();
+  const rotate: Record<string, string[]> = {
+    although: ["Even though", "While", "Though"],
+    this: ["The", "That"],
+    these: ["Those", "The"],
+    but: ["Yet", "Still,"],
+    so: ["That is why", "For that reason,"],
+    while: ["As", "Although"],
+    however: ["But", "Yet"],
+    therefore: ["So", "For that reason,"],
+  };
+  return text.split(/\n\s*\n/).map((para) => {
+    const t = para.trim();
+    if (!t || /^#{1,6}\s/.test(t) || (wordCount(t) <= 8 && !/[.!?]$/.test(t))) return para;
+    if (/^[A-Z][A-Za-z'-]+,\s+[A-Z]\.\s/.test(t)) return para;
+    return sentences(para).map((sent) => {
+      const m = sent.match(/^([A-Za-z]+)\b/);
+      if (!m) return sent;
+      const key = m[1].toLowerCase();
+      const n = (counts.get(key) ?? 0) + 1;
+      counts.set(key, n);
+      const alts = rotate[key];
+      if (!alts || n <= 2) return sent;
+      // "This/These" -> The/That only before a noun-ish word, not a verb.
+      if ((key === "this" || key === "these") && /^\S+\s+(is|are|was|were|has|have|means|shows|suggests)\b/i.test(sent)) return sent;
+      const alt = alts[(n - 3) % alts.length];
+      return alt + sent.slice(m[1].length);
+    }).join(" ");
+  }).join("\n\n");
+}
+
 export function strongLocalRewrite(text: string, round = 1): string {
   let work = text.split(/\n\s*\n/).map((para) => {
     const t = para.trim();
@@ -1379,7 +1449,7 @@ export function strongLocalRewrite(text: string, round = 1): string {
   for (const [re, rep] of STRONG_PHRASES) work = work.replace(re, rep);
   work = work.replace(/(^|[.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase());
   const rewritten = localRewrite(work, round);
-  return varyParagraphs(repairDegenerate(aggressiveRhythm(rewritten)));
+  return varyParagraphs(diversifyStarters(repairDegenerate(aggressiveRhythm(rewritten))));
 }
 
 /** 4-word phrase overlap (Dice %) — catches near-verbatim copying that

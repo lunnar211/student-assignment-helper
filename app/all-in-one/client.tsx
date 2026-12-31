@@ -31,12 +31,13 @@ import {
 } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
 import type { DetectResult, SimilarityResult } from "@/lib/text";
-import { wordCount, sentences, repairDegenerate, aggressiveRhythm, strongLocalRewrite, similarity as localSimilarity, phraseSimilarity } from "@/lib/text";
+import { wordCount, sentences, repairDegenerate, strongLocalRewrite, similarity as localSimilarity, phraseSimilarity } from "@/lib/text";
 import { PROMPT_LIBRARY, PROMPT_CATEGORIES, searchPrompts } from "@/lib/prompts";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
 import { ensembleDetect, DETECTOR_RESEARCH } from "@/lib/detectors";
 import { evaluateLoop, type LoopVerdict } from "@/lib/pipeline";
+import { targetedLoop, TARGET_SIM, TARGET_PHRASE, TARGET_AI } from "@/lib/targeted";
 import { applyToBlocks, blocksFromText, blocksToHtml, blocksToMd, blocksToRtf, DOWNLOAD_FORMATS, makePdf, type FormatInfo } from "@/lib/format";
 
 const MAX_CHARS = 30000;
@@ -156,6 +157,7 @@ async function rewriteSinglePass(
   const sections = splitSections(text);
   const outputs: string[] = new Array(sections.length).fill("");
   let aiSections = 0, localSections = 0, done = 0, next = 0;
+  let providerAlive: boolean | null = null; // probe wave decides
   async function worker() {
     while (next < sections.length) {
       const i = next++;
@@ -164,9 +166,11 @@ async function rewriteSinglePass(
       const cached = sectionCache.get(ck);
       if (cached) { outputs[i] = cached; aiSections++; done++; onProgress(done, sections.length, aiSections, localSections); continue; }
       let out = ""; let usedAi = false;
-      // One attempt only, short deadline: waiting on quota-out providers
-      // was the slow part. Local strong rewrite is instant fallback.
-      if (!signal.aborted && Date.now() < deadline) {
+      // Probe wave: first 3 sections test the provider. If all come back
+      // local (quota out), the rest skip the 8s wait and rewrite locally
+      // at once — that wait was the slow part. If AI answers, keep using it.
+      const skipAi = providerAlive === false;
+      if (!skipAi && !signal.aborted && Date.now() < deadline) {
         const budget = Math.max(4000, Math.min(8000, deadline - Date.now()));
         const r = await postJson("/api/humanize", { text: sec, tone, level }, budget, signal);
         if (r.ok && typeof r.data.result === "string" && (r.data.result as string).trim()
@@ -175,71 +179,17 @@ async function rewriteSinglePass(
         }
       }
       if (!out) { out = strongLocalRewrite(sec); }
-      if (usedAi) { aiSections++; sectionCache.set(ck, out); } else localSections++;
+      if (usedAi) { aiSections++; sectionCache.set(ck, out); providerAlive = true; }
+      else { localSections++; if (providerAlive === null && done >= 2 && aiSections === 0) providerAlive = false; }
       outputs[i] = out; done++;
       onProgress(done, sections.length, aiSections, localSections);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(12, sections.length) }, () => worker()));
+  // Probe wave of 3 in parallel, then the rest wide-parallel.
+  await Promise.all(Array.from({ length: Math.min(3, sections.length) }, () => worker()));
+  if (next < sections.length)
+    await Promise.all(Array.from({ length: Math.min(12, sections.length - next) }, () => worker()));
   return { text: outputs.join("\n\n"), aiSections, localSections, total: sections.length, stopped: signal.aborted || Date.now() > deadline, sections, outputs };
-}
-
-/** Targeted second pass: ONLY sections still failing thresholds get
- *  re-rewritten FROM THE ORIGINAL with variant rounds (2, then 3).
- *  Bug fixed 31 Dec: candidates used to be strongLocalRewrite(cur) and
- *  strongLocalRewrite(orig) — the first reverses synonyms (similarity
- *  goes UP), the second is identical to the first-pass output, so the
- *  composite never improved and redone was always 0 on local sections.
- *  Variant rounds use different synonym choices + sentence transforms.
- *  Accept when similarity+phrase improves materially and AI does not
- *  get much worse; numbers/citations must survive. Instant, local. */
-function targetedSecondPass(sections: string[], outputs: string[]): { outputs: string[]; redone: number; attempted: number } {
-  const metrics = (orig: string, out: string) => ({
-    sim: localSimilarity(orig, out).similarity,
-    phrase: phraseSimilarity(orig, out),
-    ai: ensembleDetect(out).avgAi,
-  });
-  const preserves = (orig: string, out: string) => {
-    const nums = orig.match(/\d+(?:\.\d+)?%?/g) || [];
-    const cites = orig.match(/\([^)]*\d{4}[^)]*\)/g) || [];
-    const ratio = wordCount(out) / Math.max(1, wordCount(orig));
-    // Narrative citations "Twenge (2019)" may become "(Twenge, 2019)":
-    // require the year, not the exact bracket string.
-    return ratio >= 0.8 && ratio <= 1.22 && nums.every((n) => out.includes(n))
-      && cites.every((c) => out.includes(c) || out.includes(c.match(/\d{4}/)?.[0] ?? c));
-  };
-  let redone = 0; let attempted = 0;
-  const result = outputs.map((cur, i) => {
-    const orig = sections[i];
-    if (!cur || wordCount(orig) < 40) return cur;
-    let best = cur; let bm = metrics(orig, cur);
-    // Reference-list sections stay verbatim by design; never target them.
-    const refLines = orig.split("\n").filter((l) => /^[A-Z][A-Za-z'-]+,\s+[A-Z]\.\s/.test(l.trim())).length;
-    if (refLines >= 3) return cur;
-    if (bm.sim < 65 && bm.phrase < 15 && bm.ai < 20) return cur;
-    attempted++;
-    // Auto rounds until thresholds met: variant rounds + chained rewrites
-    // (r2 output re-rewritten with r3 choices compounds the change).
-    const candidates = [
-      strongLocalRewrite(orig, 2),
-      strongLocalRewrite(orig, 3),
-      strongLocalRewrite(orig, 4),
-      strongLocalRewrite(strongLocalRewrite(orig, 2), 3),
-      strongLocalRewrite(strongLocalRewrite(orig, 3), 4),
-      aggressiveRhythm(strongLocalRewrite(orig, 2)),
-      aggressiveRhythm(aggressiveRhythm(strongLocalRewrite(orig, 3))),
-    ];
-    for (const cand of candidates) {
-      if (bm.sim < 65 && bm.phrase < 15 && bm.ai < 20) break;
-      if (cand === best || !preserves(orig, cand)) continue;
-      const cm = metrics(orig, cand);
-      const gain = (bm.sim + bm.phrase + Math.max(0, bm.ai - 20) / 2) - (cm.sim + cm.phrase + Math.max(0, cm.ai - 20) / 2);
-      if (gain >= 1.5 && cm.ai <= bm.ai + 12) { best = cand; bm = cm; }
-    }
-    if (best !== cur) redone++;
-    return best;
-  });
-  return { outputs: result, redone, attempted };
 }
 
 function fixesFromMatches(
@@ -360,14 +310,29 @@ export default function AllInOnePage() {
           updateStep(3, "running", `Section ${d} of ${t} done (${ai} AI, ${local} local) · ~${eta}s left · cap ${Math.round(budgetMs / 1000)}s`);
         });
       stopped = rw.stopped;
-      // Targeted second pass on failing sections only (instant, local).
-      const targeted = targetedSecondPass(rw.sections, rw.outputs);
+      // Fast loop: targeted rounds on failing sections until thresholds
+      // pass (similarity <62, phrase <15, local AI <18) or the hard cap.
+      // No early PARTIAL while budget remains. Grammar time reserved.
+      const loopDeadline = deadline - 10000;
+      const targeted = await targetedLoop(original, rw.sections, rw.outputs, loopDeadline, {
+        signal: ctrl.signal,
+        onProgress: (p) => updateStep(3, "running",
+          `Loop round ${p.round}: ${p.failing} section(s) still improving · similarity ${p.metrics.sim}% · phrase ${p.metrics.phrase}% · local AI ${p.metrics.ai}% (targets <${TARGET_SIM}/<${TARGET_PHRASE}/<${TARGET_AI}) · ${Math.round(p.elapsedMs / 1000)}s of ${Math.round(p.capMs / 1000)}s cap`),
+        // AI joins the loop only when a provider actually answered in
+        // pass 1 — quota-out providers are never re-burned each round.
+        aiRewrite: rw.aiSections > 0 ? async (sec) => {
+          const budget = Math.max(4000, Math.min(8000, loopDeadline - Date.now()));
+          const r = await postJson("/api/humanize", { text: sec, tone, level }, budget, ctrl.signal);
+          return r.ok && typeof r.data.result === "string" && r.data.provider !== "fallback" && r.data.provider !== "local-rhythm"
+            ? (r.data.result as string) : "";
+        } : undefined,
+      });
       finalText = repairDegenerate(targeted.outputs.join("\n\n"));
       const sim0 = localSimilarity(original, finalText);
       updateStep(2, "done", `${wordCount(finalText)} words rewritten in one pass`);
-      const humanizePass = sim0.similarity < 70 && phraseSimilarity(original, finalText) < 20;
+      const humanizePass = targeted.passed;
       updateStep(3, humanizePass ? "done" : "partial",
-        `${humanizePass ? "Finished ✓" : "Finished — partial (still improving needed, download works)"} · ${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time), ${targeted.redone}/${targeted.attempted} targeted second-pass — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
+        `${humanizePass ? "Finished ✓ PASS" : "Finished — partial (download works)"} · ${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time), loop ${targeted.rounds} round(s), ${targeted.redone}/${targeted.attempted} sections re-rewritten (${targeted.stoppedBy}) — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}% · local AI ${targeted.metrics.ai}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
 
       // Step 5: grammar auto-fix, verified by actual diff.
       updateStep(4, "running");
