@@ -30,12 +30,12 @@ import {
 } from "@/components/ToolShell";
 import WordStats from "@/components/WordStats";
 import type { DetectResult, SimilarityResult } from "@/lib/text";
-import { wordCount, sentences, humanRhythm, aggressiveRhythm, repairDegenerate } from "@/lib/text";
+import { wordCount, sentences, repairDegenerate, localRewrite, similarity as localSimilarity, phraseSimilarity } from "@/lib/text";
 import { PROMPT_LIBRARY, PROMPT_CATEGORIES, searchPrompts } from "@/lib/prompts";
 import { ACCEPTED, extractFileText } from "@/lib/extract";
 import { plagiarismReport, repeatedPhrases } from "@/lib/report";
 import { ensembleDetect, DETECTOR_RESEARCH } from "@/lib/detectors";
-import { evaluateLoop, loopScore, MAX_LOOPS, type LoopVerdict } from "@/lib/pipeline";
+import { evaluateLoop, type LoopVerdict } from "@/lib/pipeline";
 import { applyToBlocks, blocksFromText, blocksToHtml, blocksToMd, blocksToRtf, DOWNLOAD_FORMATS, makePdf, type FormatInfo } from "@/lib/format";
 
 const MAX_CHARS = 30000;
@@ -102,121 +102,84 @@ interface AllInOneResult {
 async function postJson(
   url: string,
   body: unknown,
+  timeoutMs = 30000,
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  // One retry on network errors / 5xx (the AI backends are flaky). A 400 is a
-  // real validation error — retrying it would fail the same way.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      let data: Record<string, unknown> = {};
-      try {
-        data = (await res.json()) as Record<string, unknown>;
-      } catch {
-        // Keep empty data on a bad response.
-      }
-      if (res.ok || res.status === 400) return { ok: res.ok, data };
-    } catch {
-      // Network error — retry once below.
-    }
-    if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+    });
+    let data: Record<string, unknown> = {};
+    try { data = (await res.json()) as Record<string, unknown>; } catch { /* keep empty */ }
+    return { ok: res.ok, data };
+  } catch {
+    return { ok: false, data: { error: "timeout or network error" } };
   }
-  return { ok: false, data: { error: "network error" } };
 }
 
-/**
- * AI steps (paraphrase / humanize) run on a free backend that rate-limits
- * under bursts. If a call comes back with the "fallback" answer, wait 10
- * seconds (lets the rate-limit window pass) and try once more. The page can
- * wait — unlike the server route, it has no 60-second limit.
- */
-async function postAiWithRetry(
-  url: string,
-  body: unknown,
-): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  let last = await postJson(url, body);
-  for (let attempt = 1; attempt < 3; attempt++) {
-    if (last.ok && last.data.provider !== "fallback") return last;
-    await new Promise((r) => setTimeout(r, 4000 * attempt));
-    last = await postJson(url, body);
-  }
-  return last;
-}
-
-
-/** Long text: call humanize section-by-section from the browser (no 60s
- *  server limit per section). A failed/partial section is retried in
- *  smaller chunks (450 -> ~225 -> ~110 words) after a short delay, so
- *  sections are not kept original. */
-function splitHalf(text: string): string[] {
-  const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-  const units = paras.length > 1 ? paras : sentences(text);
-  if (units.length < 2) return [text];
-  const half = wordCount(text) / 2; const a: string[] = []; const b: string[] = []; let n = 0;
-  for (const u of units) { if (n < half) { a.push(u); n += wordCount(u); } else b.push(u); }
-  if (!a.length || !b.length) return [text];
-  const joiner = paras.length > 1 ? "\n\n" : " ";
-  return [a.join(joiner), b.join(joiner)];
-}
-async function humanizeSection(text: string, tone: string, depth = 0, level = "aggressive"): Promise<{ text: string; provider: string; failed: number; passes: number; sections: number }> {
-  const r = await postJson("/api/humanize", { text, tone, level });
-  const failed = typeof r.data.failedSections === "number" ? (r.data.failedSections as number) : 0;
-  const passes = typeof r.data.passes === "number" ? (r.data.passes as number) : 1;
-  if (r.ok && r.data.provider !== "fallback" && typeof r.data.result === "string" && failed === 0) {
-    return { text: r.data.result as string, provider: String(r.data.provider), failed: 0, passes, sections: 1 };
-  }
-  if (depth < 3 && wordCount(text) > 110) {
-    const parts = splitHalf(text);
-    if (parts.length > 1) {
-      await new Promise((res) => setTimeout(res, 2500));
-      const outs: string[] = []; let f = 0; let provider = "fallback"; let ps = passes; let secs = 0;
-      for (const part of parts) {
-        const sub = await humanizeSection(part, tone, depth + 1, level);
-        outs.push(sub.text); f += sub.failed; secs += sub.sections; ps = Math.max(ps, sub.passes);
-        if (provider === "fallback" && sub.provider !== "fallback") provider = sub.provider;
-      }
-      return { text: outs.join("\n\n"), provider, failed: f, passes: ps, sections: secs };
-    }
-  }
-  if (r.ok && typeof r.data.result === "string" && (r.data.result as string).trim()) {
-    return { text: r.data.result as string, provider: String(r.data.provider ?? "fallback"), failed, passes, sections: 1 };
-  }
-  const local = humanRhythm(text);
-  return { text: local, provider: "local-rhythm", failed: local === text ? 1 : 0, passes, sections: 1 };
-}
-const sectionCache=new Map<string,string>();
-async function humanizeLong(text: string, tone: string, level = "aggressive", onProgress?: (done:number,total:number)=>void): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  if (wordCount(text) <= 450) {
-    const r = await humanizeSection(text, tone, 0, level);
-    return { ok: r.provider !== "fallback", data: { result: r.text, provider: r.provider, aiScore: ensembleDetect(r.text).avgAi, passes: r.passes, chunkCount: r.sections, failedSections: r.failed } };
-  }
+/** SINGLE-PASS rewrite (paraphrase+humanize in one call per section).
+ *  Old design: 3 loops x paraphrase retries x humanize recursion = 1-3 hours
+ *  on 3,700 words. Now: ~350-word sections, 4 parallel, hard per-section
+ *  timeout, one retry only if budget remains, local rewrite fallback so a
+ *  section is NEVER kept in the original words. */
+const sectionCache = new Map<string, string>();
+function splitSections(text: string, maxWords = 350): string[] {
   const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
   const sections: string[] = []; let buf = "";
+  const pushBuf = () => { if (buf) { sections.push(buf); buf = ""; } };
   for (const para of paras) {
-    if (wordCount(para) > 450) { if (buf) { sections.push(buf); buf = ""; } sections.push(...splitHalf(para)); continue; }
-    if (buf && wordCount(buf) + wordCount(para) > 450) { sections.push(buf); buf = ""; }
+    if (wordCount(para) > maxWords) {
+      pushBuf();
+      let cur = "";
+      for (const sent of sentences(para)) {
+        if (cur && wordCount(cur) + wordCount(sent) > maxWords) { sections.push(cur); cur = ""; }
+        cur = cur ? `${cur} ${sent}` : sent;
+      }
+      if (cur) sections.push(cur);
+      continue;
+    }
+    if (buf && wordCount(buf) + wordCount(para) > maxWords) pushBuf();
     buf = buf ? `${buf}\n\n${para}` : para;
   }
-  if (buf) sections.push(buf);
+  pushBuf();
+  return sections.length ? sections : [text];
+}
+interface RewriteOutcome { text: string; aiSections: number; localSections: number; total: number; stopped: boolean; }
+async function rewriteSinglePass(
+  text: string, tone: string, level: string, deadline: number, signal: AbortSignal,
+  onProgress: (done: number, total: number, ai: number, local: number) => void,
+): Promise<RewriteOutcome> {
+  const sections = splitSections(text);
   const outputs: string[] = new Array(sections.length).fill("");
-  let failedSections = 0; let provider = "fallback"; let passes = 1; let chunkCount = 0; let next = 0;
+  let aiSections = 0, localSections = 0, done = 0, next = 0;
   async function worker() {
     while (next < sections.length) {
       const i = next++;
-      const ck=level+"|"+sections[i].slice(0,3000);
-      const cached=sectionCache.get(ck);
-      const r = cached ? {text:cached,provider:"cache",failed:0,passes:1,sections:1} : await humanizeSection(sections[i], tone, 0, level);
-      if(!cached&&r.failed===0) sectionCache.set(ck,r.text);
-      outputs[i] = r.text; onProgress?.(outputs.filter(Boolean).length, sections.length); failedSections += r.failed; chunkCount += r.sections; passes = Math.max(passes, r.passes);
-      if (provider === "fallback" && r.provider !== "fallback") provider = r.provider;
+      const sec = sections[i];
+      const ck = level + "|" + tone + "|" + sec.slice(0, 3000);
+      const cached = sectionCache.get(ck);
+      if (cached) { outputs[i] = cached; aiSections++; done++; onProgress(done, sections.length, aiSections, localSections); continue; }
+      let out = ""; let usedAi = false;
+      for (let attempt = 0; attempt < 2 && !out; attempt++) {
+        if (signal.aborted || Date.now() > deadline) break;
+        const budget = Math.max(4000, Math.min(30000, deadline - Date.now()));
+        const r = await postJson("/api/humanize", { text: sec, tone, level }, budget, signal);
+        if (r.ok && typeof r.data.result === "string" && (r.data.result as string).trim()
+            && r.data.provider !== "fallback" && Number(r.data.failedSections ?? 0) === 0) {
+          out = r.data.result as string; usedAi = r.data.provider !== "local-rhythm";
+        }
+      }
+      if (!out) { out = localRewrite(sec); }
+      if (usedAi) { aiSections++; sectionCache.set(ck, out); } else localSections++;
+      outputs[i] = out; done++;
+      onProgress(done, sections.length, aiSections, localSections);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(3, sections.length) }, () => worker()));
-  const joined = outputs.join("\n\n");
-  return { ok: provider !== "fallback", data: { result: joined, provider, aiScore: ensembleDetect(joined).avgAi, passes, chunkCount, failedSections } };
+  await Promise.all(Array.from({ length: Math.min(4, sections.length) }, () => worker()));
+  return { text: outputs.join("\n\n"), aiSections, localSections, total: sections.length, stopped: signal.aborted || Date.now() > deadline };
 }
 
 function fixesFromMatches(
@@ -305,205 +268,90 @@ export default function AllInOnePage() {
     void extractTextFromFile(file);
   };
 
+  const abortRef = useRef<AbortController | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const run = async () => {
     const original = text.trim();
     if (original.length < MIN_CHARS || running) return;
-    setRunning(true);
-    setError("");
-    setResult(null);
+    const ctrl = new AbortController(); abortRef.current = ctrl;
+    const words = wordCount(original);
+    const budgetMs = words <= 600 ? 90000 : words <= 2000 ? 150000 : 210000; // hard cap, minutes not hours
+    const startedAt = Date.now(); const deadline = startedAt + budgetMs;
+    setRunning(true); setError(""); setResult(null); setElapsed(0);
     setSteps(STEP_DEFS.map(() => ({ status: "idle" as StepStatus, note: "" })));
-
+    const timer = setInterval(() => setElapsed(Math.round((Date.now() - startedAt) / 1000)), 1000);
     let aiBefore: DetectResult | null = null;
     let grammarBeforeCount = 0;
-    let paraphrased: string | null = null;
-    let humanized: string | null = null;
     let finalText = original;
     let fixes: AppliedFix[] = [];
-    let aiAfter: DetectResult | null = null;
-    let similarity: SimilarityResult | null = null;
-
+    let stopped = false;
     try {
-      // Steps 1 + 2 in parallel: grammar + AI check on the original.
-      updateStep(0, "running");
-      updateStep(1, "running");
-      const [grammarFirst, detectFirst] = await Promise.allSettled([
-        postJson("/api/grammar", { text: original }),
-        postJson("/api/detect", { text: original }),
-      ]);
+      // Steps 1+2 run in background; they never block the rewrite.
+      updateStep(0, "running"); updateStep(1, "running");
+      const grammarFirstP = postJson("/api/grammar", { text: original }, 35000, ctrl.signal);
+      const detectFirstP = postJson("/api/detect", { text: original }, 15000, ctrl.signal);
 
-      if (
-        grammarFirst.status === "fulfilled" &&
-        grammarFirst.value.ok &&
-        grammarFirst.value.data.provider !== "unavailable" &&
-        !grammarFirst.value.data.error
-      ) {
-        const g = grammarFirst.value.data as unknown as GrammarResponse;
-        grammarBeforeCount = g.matches.length;
-        updateStep(
-          0,
-          "done",
-          grammarBeforeCount === 0
-            ? "No issues found"
-            : `${grammarBeforeCount} issue${grammarBeforeCount === 1 ? "" : "s"} found`,
-        );
-      } else {
-        updateStep(0, "failed", "couldn't run this step");
-      }
+      // Steps 3+4 merged: ONE rewrite pass, section-parallel.
+      updateStep(2, "running", "Single pass — paraphrase + humanize together");
+      updateStep(3, "running", "Sections rewriting in parallel…");
+      const rw = await rewriteSinglePass(original, tone, level, deadline - 30000, ctrl.signal,
+        (d, t, ai, local) => {
+          const eta = d > 0 ? Math.max(0, Math.round(((Date.now() - startedAt) / d) * (t - d) / 1000)) : 0;
+          updateStep(3, "running", `Section ${d} of ${t} done (${ai} AI, ${local} local) · ~${eta}s left · cap ${Math.round(budgetMs / 1000)}s`);
+        });
+      stopped = rw.stopped;
+      finalText = repairDegenerate(rw.text);
+      const sim0 = localSimilarity(original, finalText);
+      updateStep(2, "done", `${wordCount(finalText)} words rewritten in one pass`);
+      updateStep(3, rw.localSections > 0 ? "failed" : "done",
+        `${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time) — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
 
-      if (
-        detectFirst.status === "fulfilled" &&
-        detectFirst.value.ok &&
-        typeof detectFirst.value.data.score === "number"
-      ) {
+      // Step 5: grammar auto-fix, verified by actual diff.
+      updateStep(4, "running");
+      if (!ctrl.signal.aborted && Date.now() < deadline) {
+        const gf = await postJson("/api/grammar", { text: finalText }, Math.max(5000, deadline - Date.now()), ctrl.signal);
+        if (gf.ok && !gf.data.error && typeof gf.data.corrected === "string") {
+          const g = gf.data as unknown as GrammarResponse & { appliedFixes?: number; changed?: boolean };
+          const base = finalText;
+          fixes = fixesFromMatches(g.matches ?? [], base);
+          finalText = repairDegenerate(g.corrected || base);
+          const diff = finalText !== base;
+          updateStep(4, "done", diff
+            ? `${g.appliedFixes ?? fixes.length} grammar fixes applied (verified: text changed)`
+            : "Grammar checked — no changes needed");
+          if (!diff) fixes = [];
+        } else updateStep(4, "failed", "Grammar service busy — final text shown without this pass, download still works");
+      } else updateStep(4, "failed", "Skipped (stop/time cap) — partial result below");
+
+      // Background steps 1+2, capped wait.
+      const [grammarFirst, detectFirst] = await Promise.allSettled([grammarFirstP, detectFirstP]);
+      if (grammarFirst.status === "fulfilled" && grammarFirst.value.ok && !grammarFirst.value.data.error) {
+        grammarBeforeCount = ((grammarFirst.value.data as unknown as GrammarResponse).matches ?? []).length;
+        updateStep(0, "done", grammarBeforeCount === 0 ? "No issues found" : `${grammarBeforeCount} issues found`);
+      } else updateStep(0, "failed", "couldn't run this step");
+      if (detectFirst.status === "fulfilled" && detectFirst.value.ok && typeof detectFirst.value.data.score === "number") {
         aiBefore = detectFirst.value.data as unknown as DetectResult;
         updateStep(1, "done", `${aiBefore.score}% likely AI — ${aiBefore.verdict}`);
-      } else {
-        updateStep(1, "failed", "couldn't run this step");
-      }
+      } else updateStep(1, "failed", "couldn't run this step");
 
-      // Steps 3-6 LOOP: paraphrase -> humanize -> grammar fix -> similarity +
-      // AI re-check + all-detector compare + original-format check.
-      // Not pass -> loop back automatically (max MAX_LOOPS), keep best round.
-      let verdict: LoopVerdict | null = null;
-      const loopHistory: string[] = [];
-      let best: { finalText: string; paraphrased: string | null; humanized: string | null; fixes: AppliedFix[]; aiAfter: DetectResult | null; similarity: SimilarityResult | null; verdict: LoopVerdict } | null = null;
-      let loopInput = original;
-      const maxLoops = MAX_LOOPS;
-      for (let loop = 1; loop <= maxLoops; loop++) {
-      setLoopNote(loop === 1 ? `Round 1 of ${maxLoops} — steps 3-6` : `Not pass yet — loop round ${loop} of ${maxLoops}: paraphrase + humanize + fix + re-check again`);
-      // Step 3: paraphrase (sequential — step 4 depends on it).
-      updateStep(2, "running", `Round ${loop}: rewriting`);
-      const para = await postAiWithRetry("/api/paraphrase", { text: loopInput, tone });
-      if (
-        para.ok &&
-        para.data.provider !== "fallback" &&
-        typeof para.data.result === "string" &&
-        (para.data.result as string).trim().length > 0
-      ) {
-        paraphrased = para.data.result as string;
-        updateStep(2, "done", `${wordCount(paraphrased)} words rewritten`);
-      } else {
-        updateStep(2, "failed", "couldn't run this step");
-      }
-
-      // Step 4: humanize the paraphrased text (or the original if paraphrase failed).
-      updateStep(3, "running");
-      const humanizeInput = paraphrased ?? loopInput;
-      const hum = await humanizeLong(humanizeInput, tone, level, (d,t)=>updateStep(3,"running",`Section ${d} of ${t} done`));
-      if (
-        hum.ok &&
-        hum.data.provider !== "fallback" &&
-        typeof hum.data.result === "string" &&
-        (hum.data.result as string).trim().length > 0
-      ) {
-        humanized = hum.data.result as string;
-        const aiScore =
-          typeof hum.data.aiScore === "number" ? (hum.data.aiScore as number) : null;
-        const passes =
-          typeof hum.data.passes === "number" ? (hum.data.passes as number) : 1;
-        const failedSections = typeof hum.data.failedSections === "number" ? (hum.data.failedSections as number) : 0;
-        const chunkCount = typeof hum.data.chunkCount === "number" ? (hum.data.chunkCount as number) : 0;
-        updateStep(
-          3,
-          failedSections > 0 ? "failed" : "done",
-          `${wordCount(humanized)} words in ${chunkCount} sections${aiScore !== null ? ` · AI score now ${aiScore}% after ${passes} pass${passes === 1 ? "" : "es"}` : ""}${failedSections > 0 ? ` · ${failedSections} section(s) kept original — check them` : ""}`,
-        );
-      } else {
-        // Humanize failed — the pipeline still continues with the paraphrased
-        // text (or the original), so the later steps can still run.
-        updateStep(3, "failed", "couldn't run this step — using the paraphrased text instead");
-      }
-
-      // Step 5: grammar-check the final text and auto-apply every correction.
-      updateStep(4, "running");
-      const base = humanized ?? paraphrased ?? loopInput;
-      const grammarFinal = await postJson("/api/grammar", { text: base });
-      if (
-        grammarFinal.ok &&
-        grammarFinal.data.provider !== "unavailable" &&
-        !grammarFinal.data.error
-      ) {
-        const g = grammarFinal.data as unknown as GrammarResponse;
-        fixes = fixesFromMatches(g.matches, base);
-        finalText = g.corrected || base;
-        updateStep(
-          4,
-          "done",
-          fixes.length === 0
-            ? "Already clean — no fixes needed"
-            : `${fixes.length} fix${fixes.length === 1 ? "" : "es"} applied automatically`,
-        );
-      } else {
-        finalText = base;
-        updateStep(4, "failed", "couldn't run this step — showing the text without the final grammar pass");
-      }
-
-      finalText = repairDegenerate(finalText);
-      // Step 6 in parallel: similarity (final vs original) + AI re-check on the final text.
-      updateStep(5, "running");
-      const [simRes, detectFinal] = await Promise.allSettled([
-        postJson("/api/similarity", { textA: original, textB: finalText }),
-        postJson("/api/detect", { text: finalText }),
-      ]);
-
-      if (
-        simRes.status === "fulfilled" &&
-        simRes.value.ok &&
-        typeof simRes.value.data.similarity === "number"
-      ) {
-        similarity = simRes.value.data as unknown as SimilarityResult;
-      }
-      if (
-        detectFinal.status === "fulfilled" &&
-        detectFinal.value.ok &&
-        typeof detectFinal.value.data.score === "number"
-      ) {
-        aiAfter = detectFinal.value.data as unknown as DetectResult;
-      }
-
-      if (similarity || aiAfter) {
-        const parts: string[] = [];
-        if (similarity) parts.push(`${similarity.similarity}% similar to your original`);
-        if (aiAfter) parts.push(`now ${aiAfter.score}% likely AI`);
-        updateStep(5, "done", parts.join(" · "));
-      } else {
-        updateStep(5, "failed", "couldn't run this step");
-      }
-
-      verdict = evaluateLoop(finalText, similarity?.similarity ?? null, formatInfo);
-      loopHistory.push(`Round ${loop}: avg ${verdict.ensemble.avgAi}% AI · worst ${verdict.ensemble.worstAi}% · similarity ${similarity?.similarity ?? "?"}% · format ${verdict.format.ok ? "preserved ✓" : "mismatch ✗"} — ${verdict.pass ? "PASS ✓" : "not pass: " + verdict.reasons.join("; ")}`);
-      if (!verdict.pass) {
-        const polished = aggressiveRhythm(finalText);
-        if (polished && polished !== finalText) {
-          const pv = evaluateLoop(polished, similarity?.similarity ?? null, formatInfo);
-          if (loopScore(pv) < loopScore(verdict)) { finalText = polished; verdict = pv; loopHistory.push(`Round ${loop} local polish: avg ${pv.ensemble.avgAi}% AI · worst ${pv.ensemble.worstAi}% — ${pv.pass ? "PASS ✓" : "not pass: " + pv.reasons.join("; ")}`); }
-        }
-      }
-      if (!best || loopScore(verdict) < loopScore(best.verdict)) best = { finalText, paraphrased, humanized, fixes, aiAfter, similarity, verdict };
-      updateStep(5, verdict.pass ? "done" : "failed", loopHistory[loopHistory.length - 1]);
-      if (verdict.pass || loop === maxLoops) break;
-      if (best && loopScore(verdict) > loopScore(best.verdict) + 12) break; // worsening — keep best, stop burning time
-      loopInput = finalText; paraphrased = null; humanized = null; fixes = []; aiAfter = null; similarity = null;
-      }
-      if (best) { finalText = best.finalText; paraphrased = best.paraphrased; humanized = best.humanized; fixes = best.fixes; aiAfter = best.aiAfter; similarity = best.similarity; verdict = best.verdict; }
-      setLoopNote(verdict?.pass ? `PASS ✓ in ${loopHistory.length} round${loopHistory.length===1?"":"s"} — all detectors compared + format preserved` : `Loops done — best round kept. Still: ${verdict?.reasons.join("; ") ?? ""}. Add your own words for best result.`);
-      setResult({
-        loops: loopHistory.length, verdict, loopHistory,
-        original,
-        finalText,
-        aiBefore,
-        aiAfter,
-        paraphrased,
-        humanized,
-        grammarBeforeCount,
-        fixes,
-        similarity,
-      });
+      // Step 6 local instant: similarity + AI re-check (no API round trip).
+      const similarity = localSimilarity(original, finalText);
+      const ens = ensembleDetect(finalText);
+      const aiAfter: DetectResult = { score: ens.avgAi, verdict: ens.avgAi < 30 ? "Likely human-written" : ens.avgAi < 55 ? "Mixed — some AI-like patterns" : "Likely AI-written", reasons: [], stats: { words: wordCount(finalText), sentences: sentences(finalText).length, avgSentenceLength: 0, sentenceLengthStdDev: 0, repeatedTrigrams: 0, aiPhraseHits: [] } };
+      const verdict = evaluateLoop(finalText, similarity.similarity, formatInfo);
+      const secs = Math.round((Date.now() - startedAt) / 1000);
+      updateStep(5, verdict.pass ? "done" : "failed",
+        `Word similarity ${similarity.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}% · local AI avg ${ens.avgAi}% (worst ${ens.worstAi}%) · finished in ${secs}s${verdict.pass ? " · PASS" : " · " + verdict.reasons.join("; ")}`);
+      setLoopNote(stopped
+        ? `Stopped/time cap at ${secs}s — partial result kept and downloadable. Run again to finish remaining sections (done sections are cached).`
+        : `Done in ${secs}s (cap ${Math.round(budgetMs / 1000)}s) — single pass, no loops. Local scores are estimates; external detectors (ZeroGPT etc.) can still flag it. No bypass guarantee.`);
+      setResult({ loops: 1, verdict, loopHistory: [`Single pass ${secs}s: ${rw.aiSections} AI + ${rw.localSections} local sections, similarity ${similarity.similarity}%, phrase ${phraseSimilarity(original, finalText)}%, AI avg ${ens.avgAi}%`],
+        original, finalText, aiBefore, aiAfter, paraphrased: null, humanized: finalText, grammarBeforeCount, fixes, similarity });
     } catch {
-      setError("Something went wrong while running the fixes. Your original text is still above — please try again.");
-    } finally {
-      setRunning(false);
-    }
+      // Partial result always downloadable, never a dead end.
+      setError("Something went wrong — partial result below if any section finished. Your original text is still above.");
+      if (finalText !== original) setResult({ loops: 1, verdict: null, loopHistory: [], original, finalText, aiBefore, aiAfter: null, paraphrased: null, humanized: finalText, grammarBeforeCount, fixes, similarity: localSimilarity(original, finalText) });
+    } finally { clearInterval(timer); setRunning(false); abortRef.current = null; }
   };
 
   const copyFinal = async () => {
@@ -664,8 +512,9 @@ export default function AllInOnePage() {
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <PrimaryButton onClick={run} disabled={!canRun} loading={running}>
             <Sparkles className="h-4 w-4" />
-            {running ? "Fixing everything…" : "Fix Everything"}
+            {running ? `Fixing… ${elapsed}s (tap Stop to keep partial)` : "Fix Everything"}
           </PrimaryButton>
+          {running && <button onClick={() => abortRef.current?.abort()} className="inline-flex items-center gap-2 rounded-full bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-rose-700 active:scale-95">Stop — keep partial result</button>}
           <ClearButton
             onClick={() => {
               setText("");
@@ -978,7 +827,7 @@ export default function AllInOnePage() {
       </div>
       {result && <div className="card mt-5 p-5 sm:p-6"><h3 className="text-sm font-semibold">Personalized suggestions + rewrite any sentence with a click</h3>
         <ul className="mt-2 list-disc pl-5 text-sm text-slate-600">{ensembleDetect(result.finalText).methods.filter(m=>m.aiScore>=35).map(m=><li key={m.id}>{m.name}: {m.signal} — shorten some sentences, lengthen others, use simpler words and your own example.</li>)}{ensembleDetect(result.finalText).avgAi<35&&<li>Reads human locally. Still read aloud and add one personal example only you know.</li>}</ul>
-        <div className="mt-4 space-y-2">{sentences(result.finalText).map((sent,i)=><div key={i} className="flex gap-2 text-sm"><span className="flex-1">{sent}</span><button disabled={rewriting!==null} className="shrink-0 rounded-full bg-slate-900 px-3 py-1 text-xs font-semibold text-white disabled:opacity-50" onClick={async()=>{setRewriting(i);const r=await postAiWithRetry("/api/paraphrase",{text:sent,tone});if(r.ok&&typeof r.data.result==="string"){const parts=sentences(result.finalText);parts[i]=(r.data.result as string).trim();setResult({...result,finalText:parts.join(" ")});}setRewriting(null);}}>{rewriting===i?"Rewriting…":"Rewrite"}</button></div>)}</div>
+        <div className="mt-4 space-y-2">{sentences(result.finalText).map((sent,i)=><div key={i} className="flex gap-2 text-sm"><span className="flex-1">{sent}</span><button disabled={rewriting!==null} className="shrink-0 rounded-full bg-slate-900 px-3 py-1 text-xs font-semibold text-white disabled:opacity-50" onClick={async()=>{setRewriting(i);const r=await postJson("/api/humanize",{text:sent,tone,level},25000);if(r.ok&&typeof r.data.result==="string"){const parts=sentences(result.finalText);parts[i]=(r.data.result as string).trim();setResult({...result,finalText:parts.join(" ")});}setRewriting(null);}}>{rewriting===i?"Rewriting…":"Rewrite"}</button></div>)}</div>
       </div>}
     </ToolShell>
   );

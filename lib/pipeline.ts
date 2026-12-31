@@ -7,7 +7,7 @@ import { applyToBlocks, blocksFromText, type FormatInfo } from "./format";
  * Honest: local methods modelled on ZeroGPT/GPTZero/Copyleaks/QuillBot/
  * Sapling signals — not those sites, no pass guarantee anywhere else.
  */
-export const MAX_LOOPS = 3;
+export const MAX_LOOPS = 1; // single pass: 3 full-document loops took 1-3h on 3,700 words
 export const PASS_AVG_AI = 20;      // ensemble average must read human
 export const PASS_WORST_AI = 50;    // no single method may strongly flag
 export const PASS_SIMILARITY = 70;  // final vs original overlap ceiling %

@@ -1,4 +1,4 @@
-import { splitIntoChunks } from "./text";
+import { localRewrite, splitIntoChunks } from "./text";
 
 export type AIProvider =
   | "groq"
@@ -10,6 +10,7 @@ export type AIProvider =
   | "cloudflare"
   | "minicpm"
   | "xai"
+  | "local-rhythm"
   | "fallback";
 
 export const AI_UNAVAILABLE_TEXT =
@@ -278,7 +279,7 @@ export interface ChunkResult {
 export async function processChunks(
   chunks: string[],
   buildPrompt: (chunk: string) => string,
-  opts: GenerateOptions & { concurrency?: number } = {},
+  opts: GenerateOptions & { concurrency?: number; localFallback?: boolean } = {},
 ): Promise<ChunkResult[]> {
   const concurrency = Math.max(1, Math.min(4, opts.concurrency ?? 3));
   const results: ChunkResult[] = new Array(chunks.length);
@@ -293,9 +294,10 @@ export async function processChunks(
       results[index] = {
         index,
         input,
-        output: ok ? text : input,
-        ok,
-        provider,
+        // Failed chunk: local rewrite, NEVER the original words silently.
+        output: ok ? text : (opts.localFallback ? localRewrite(input) : input),
+        ok: ok || !!opts.localFallback,
+        provider: ok ? provider : (opts.localFallback ? "local-rhythm" as AIProvider : provider),
       };
     }
   }
@@ -322,7 +324,7 @@ export interface ChunkedResult {
 export async function generateTextChunked(
   buildPrompt: (chunk: string) => string,
   text: string,
-  opts: GenerateOptions & { maxWords?: number; concurrency?: number } = {},
+  opts: GenerateOptions & { maxWords?: number; concurrency?: number; localFallback?: boolean } = {},
 ): Promise<ChunkedResult> {
   const chunks = splitIntoChunks(text, opts.maxWords ?? 700);
   const results = await processChunks(chunks, buildPrompt, opts);

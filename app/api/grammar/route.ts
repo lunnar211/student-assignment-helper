@@ -167,7 +167,7 @@ export async function POST(req: Request) {
       corrected.slice(0, m.offset) + replacement + corrected.slice(m.offset + m.length);
   }
 
-  const appliedFixes=finalMatches.filter(m=>m.replacements[0]).length;
+  const appliedFixes=finalMatches.filter(m=>m.replacements[0]&&text.slice(m.offset,m.offset+m.length)!==m.replacements[0]).length; // verified against actual text diff
   return NextResponse.json({
     matches: finalMatches,
     corrected,

@@ -77,12 +77,12 @@ export async function POST(req: Request) {
   // Retry up to 3 rounds (rotating providers) — free tiers rate-limit in
   // bursts and a single fallback used to fail the whole All-in-One step.
   let result = "", provider = "fallback", failedChunks = 0, chunkCount = 1;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 1; attempt++) { // single pass; full-doc retries caused hour-long runs
     const r = await generateTextChunked(
       (chunk) =>
         `Rewrite the following text in ${TONE_GUIDANCE[tone as Tone]}. Rebuild each sentence with different words and a different structure — do not keep sentences as they are. ${lengthRule} Keep approximately the same word count (±10%), do not summarize or cut points. Output only the rewritten text.\n\n${chunk}`,
       text,
-      { maxTokens: 1600, concurrency: 3, maxWords: 550, rotate: attempt * 2 },
+      { maxTokens: 1600, concurrency: 4, maxWords: 450, rotate: attempt * 2, localFallback: true },
     );
     result = repairDegenerate(r.text); provider = r.provider; failedChunks = r.failedChunks; chunkCount = r.chunkCount;
     if (provider !== "fallback" && failedChunks === 0) break;

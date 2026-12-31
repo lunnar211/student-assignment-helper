@@ -32,7 +32,7 @@ export function rateLimit(
   limit: number,
   windowMs: number,
 ): NextResponse | null {
-  const ip = clientIp(req);
+  const ip = clientIp(req) + "|" + limit;
   const now = Date.now();
   const bucket = buckets.get(ip) ?? { timestamps: [] };
   bucket.timestamps = bucket.timestamps.filter((t) => now - t < windowMs);
@@ -58,7 +58,7 @@ export function rateLimit(
   return null;
 }
 
-/** AI-backed routes (shared free quota): 20 requests per minute per IP. */
-export const AI_RATE_LIMIT = { limit: 20, windowMs: 60_000 };
+/** AI-backed routes (shared free quota): 90 requests per minute per IP. */
+export const AI_RATE_LIMIT = { limit: 90, windowMs: 60_000 }; // one 3,700-word doc = ~11 section calls; 20/min starved it into 429 loops
 /** Cheap local routes (heuristic / word-overlap only): 60 per minute per IP. */
 export const LOCAL_RATE_LIMIT = { limit: 60, windowMs: 60_000 };

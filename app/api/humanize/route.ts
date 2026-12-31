@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, AI_RATE_LIMIT } from "@/lib/rate-limit";
 import { AI_UNAVAILABLE_TEXT, generateText, pingProviders, providerStatus } from "@/lib/ai";
-import { aggressiveRhythm, humanRhythm, repairDegenerate, scrubCliches, similarity, splitIntoChunks, wordCount } from "@/lib/text";
+import { aggressiveRhythm, humanRhythm, localRewrite, repairDegenerate, scrubCliches, similarity, splitIntoChunks, wordCount } from "@/lib/text";
 import { ensembleDetect } from "@/lib/detectors";
 import { engineFeedback, burstiness, flagSentences } from "@/lib/humanize-engine";
 export const maxDuration = 60;
@@ -33,7 +33,7 @@ function validChunk(out:string,input:string){
   const inWords=new Set(input.toLowerCase().replace(/[^a-z\s]/g," ").split(/\s+/).filter(w=>w.length>2&&!stop.has(w)));
   const outWords=new Set(out.toLowerCase().replace(/[^a-z\s]/g," ").split(/\s+/).filter(Boolean));
   if(inWords.size>=8){const shared=[...inWords].filter(w=>outWords.has(w)).length; if(shared/inWords.size<0.25)return false;}
-  if(wordCount(input)>80&&similarity(input,out).similarity>88)return false; // too close to original = detector sees same text
+  if(wordCount(input)>80&&similarity(input,out).similarity>93)return false; // too close to original = detector sees same text
   return true;
 }
 async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",bestOf=1):Promise<{text:string;provider:string;ok:boolean;failed:number}>{
@@ -60,17 +60,15 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
   if(words>260){
     const parts=splitIntoChunks(chunk,Math.max(90,Math.ceil(words/2)));
     if(parts.length>1){
-      const outs:string[]=[]; let failed=0; let provider="fallback";
-      for(let i=0;i<parts.length;i++){
-        const r=await humanizeChunk(parts[i],tone,seed+i+3,feedback);
-        outs.push(r.text); failed+=r.failed; if(r.ok&&provider==="fallback")provider=r.provider;
-      }
+      const rs=await Promise.all(parts.map((p,i)=>humanizeChunk(p,tone,seed+i+3,feedback)));
+      const outs=rs.map(r=>r.text); const failed=rs.reduce((a,r)=>a+r.failed,0);
+      const provider=rs.find(r=>r.ok)?.provider??"fallback";
       return{text:outs.join("\n\n"),provider,ok:failed===0,failed};
     }
   }
-  if(bestInvalid&&similarity(chunk,bestInvalid.text).similarity<=88&&bestInvalid.total<scoreCandidate(chunk,chunk).total)return{text:bestInvalid.text,provider:bestInvalid.provider,ok:true,failed:0};
+  if(bestInvalid&&similarity(chunk,bestInvalid.text).similarity<=93&&bestInvalid.total<scoreCandidate(chunk,chunk).total)return{text:bestInvalid.text,provider:bestInvalid.provider,ok:true,failed:0};
   // Last resort: deterministic rhythm transform — never silently original.
-  const local=humanRhythm(chunk);
+  const local=localRewrite(chunk);
   const nums=chunk.match(/\d+(?:\.\d+)?%?/g)||[]; const cites=chunk.match(/\([^)]*\d{4}[^)]*\)/g)||[];
   if(local!==chunk&&nums.every(n=>local.includes(n))&&cites.every(c=>local.includes(c)))return{text:local,provider:"local-rhythm",ok:true,failed:0};
   return{text:chunk,provider:"fallback",ok:false,failed:1};
@@ -81,7 +79,7 @@ export async function POST(req:Request){
  const {text,tone:rawTone,level:rawLevel}=body as {text?:unknown;tone?:unknown;level?:unknown};
  const level=["light","medium","aggressive","ninja"].includes(String(rawLevel))?String(rawLevel):"aggressive";
  const targetAvg=level==="light"?30:level==="medium"?18:level==="ninja"?10:12; // ninja/aggressive aim 88-90%+ human on local estimate
- const maxPass=level==="light"?1:level==="medium"?2:level==="ninja"?4:3;
+ const maxPass=level==="light"?1:level==="medium"?1:2; // capped: 4 passes x 22 sections = hours
  if(typeof text!=="string"||text.trim().length<10)return NextResponse.json({error:"Text is required and must be at least 10 characters long."},{status:400});
  if(text.length>MAX_HUMANIZE_CHARS)return NextResponse.json({error:`Text must be at most ${MAX_HUMANIZE_CHARS.toLocaleString()} characters long.`},{status:400});
  const tone=typeof rawTone==="string"&&rawTone.trim()?rawTone.trim().slice(0,60):"natural student tone";
@@ -117,7 +115,7 @@ export async function POST(req:Request){
  let best=outputs.join("\n\n"); let bestScore=scoreCandidate(best,original);
  history.push(`pass 1 chunked: ${proseIdx.length} sections, ${failedSections} failed, avg ${bestScore.e.avgAi}% worst ${bestScore.e.worstAi}% sim ${bestScore.sim}%`);
  // Extra passes on sections still scoring >=18, target avg <20.
- for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<20000;pass++){
+ for(let pass=2;pass<=maxPass&&(bestScore.e.avgAi>=targetAvg||bestScore.e.worstAi>=45)&&Date.now()-started<12000;pass++){
    const ranked=[...proseIdx].sort((a,b)=>ensembleDetect(outputs[b]).avgAi-ensembleDetect(outputs[a]).avgAi);
    const redo=ranked.filter(bi=>ensembleDetect(outputs[bi]).avgAi>=12).slice(0,Math.max(1,Math.ceil(proseIdx.length*0.75)));
    if(!redo.length)break;
