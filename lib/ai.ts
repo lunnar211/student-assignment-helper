@@ -198,7 +198,7 @@ async function tryPollinations(prompt: string, temperature: number): Promise<str
       const res = await fetch("https://gen.pollinations.ai/v1/chat/completions", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model, messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: prompt }], temperature }),
-        signal: AbortSignal.timeout(14000),
+        signal: AbortSignal.timeout(9000),
       });
       if (!res.ok) continue;
       const d = await res.json() as { choices?: { message?: { content?: string } }[] };
@@ -226,7 +226,7 @@ export async function generateText(
   const hit=promptCache.get(ck); if(hit&&Date.now()-hit.at<600000) return {text:hit.text,provider:hit.provider};
   const out=await Promise.race([
     generateTextInner(prompt, opts),
-    sleep(12000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
+    sleep(10000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
   ]);
   if(out.provider!=="fallback"){ if(promptCache.size>200)promptCache.clear(); promptCache.set(ck,{...out,at:Date.now()}); }
   return out;
