@@ -183,7 +183,7 @@ async function tryOpenAICompat(url:string,key:string|undefined,model:string,prom
     return d.choices?.[0]?.message?.content?.trim()||null;
   }catch{return null;}
 }
-const tryNvidia=async(p:string,m:number,t:number)=>{const models=[process.env.NVIDIA_MODEL??"qwen/qwen3-next-80b-a3b-instruct","openai/gpt-oss-20b","nvidia/nemotron-3.5-lightning-30b-a3b"];try{return await Promise.any(models.map(async model=>{const r=await tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,model,p,m,t);if(!r)throw new Error(model);return r;}));}catch{return null;}};
+const tryNvidia=async(p:string,m:number,t:number)=>{const models=[process.env.NVIDIA_MODEL??"nvidia/nemotron-3.5-lightning-30b-a3b","deepseek-ai/deepseek-v4-flash","nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"];try{return await Promise.any(models.map(async model=>{const r=await tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,model,p,m,t);if(!r)throw new Error(model);return r;}));}catch{return null;}};
 const tryHuggingFace=(p:string,m:number,t:number)=>tryOpenAICompat("https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct",p,m,t);
 const tryMiniCPM=(p:string,m:number,t:number)=>tryOpenAICompat(process.env.MINICPM_API_URL??"https://api.modelbest.ai/v1/chat/completions",process.env.MINICPM_API_KEY,process.env.MINICPM_MODEL??"MiniCPM-o-5_5",p,m,t);
 const tryXAI=(p:string,m:number,t:number)=>tryOpenAICompat("https://api.x.ai/v1/chat/completions",process.env.XAI_API_KEY,process.env.XAI_MODEL??"grok-4.3",p,m,t);
@@ -191,45 +191,20 @@ const tryCloudflare=(p:string,m:number,t:number)=>process.env.CLOUDFLARE_ACCOUNT
 export function configuredProviders():string[]{return ["GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","NVIDIA_API_KEY","HF_TOKEN","CLOUDFLARE_API_TOKEN","MINICPM_API_KEY","XAI_API_KEY"].filter(k=>!!process.env[k]);}
 
 async function tryPollinations(prompt: string, temperature: number): Promise<string | null> {
-  // Pollinations' free (anonymous) tier currently exposes a single model family
-  // ("openai-fast", aliases "openai" / "gpt-oss"). We still vary the model
-  // parameter and the seed across attempts, because a fresh request path + a
-  // new sample is what gets past a transient 429 / timeout.
-  const attempts: { model?: string; seed?: number }[] = [
-    {},
-    { model: "openai-fast", seed: Math.floor(Math.random() * 1_000_000_000) },
-  ];
-  const backoffs = [500, 1000];
-
-  for (let i = 0; i < attempts.length; i++) {
+  // gen.pollinations.ai OpenAI-compatible POST (GET text.pollinations.ai
+  // free limit is per-network and long prompts break URL length).
+  for (const model of ["openai-fast","openai"]) {
     try {
-      const params = new URLSearchParams();
-      if (attempts[i].model) params.set("model", attempts[i].model as string);
-      if (attempts[i].seed !== undefined) params.set("seed", String(attempts[i].seed));
-      // Temperature is not a documented GET parameter; the model default is used.
-      void temperature;
-      const qs = params.toString();
-      const url = `https://text.pollinations.ai/${encodeURIComponent(prompt)}${
-        qs ? `?${qs}` : ""
-      }`;
-      const res = await fetch(url, {
-        headers: { Accept: "text/plain" },
-        signal: AbortSignal.timeout(12000),
+      const res = await fetch("https://gen.pollinations.ai/v1/chat/completions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model, messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: prompt }], temperature }),
+        signal: AbortSignal.timeout(14000),
       });
-
-      if (res.ok) {
-        const text = parsePollinationsResponse(await res.text());
-        if (text) return text;
-      } else if (res.status === 400 || res.status === 404) {
-        // Invalid model/alias upstream (seen 18 Dec 2026: anonymous tier
-        // maps to a model name its own API rejects). Seed variation cannot
-        // heal that — fail fast instead of burning ~17s of retries.
-        return null;
-      }
-    } catch {
-      // Next attempt.
-    }
-    if (i < attempts.length - 1) await sleep(backoffs[i] ?? 5000);
+      if (!res.ok) continue;
+      const d = await res.json() as { choices?: { message?: { content?: string } }[] };
+      const text = d.choices?.[0]?.message?.content?.trim();
+      if (text) return text;
+    } catch { /* next model */ }
   }
   return null;
 }
@@ -284,7 +259,7 @@ async function generateTextInner(
   const keyed = ordered.filter(([p])=>p!=="pollinations"&&envFor[p]);
   const racers = keyed.map(async ([provider,fn])=>{ const text=await fn(); if(!text) throw new Error(provider); return {text,provider}; });
   // Pollinations hedged in after 4s only if keyed providers are slow.
-  racers.push(sleep(4000).then(async()=>{ const text=await tryPollinations(prompt,temperature); if(!text) throw new Error("pollinations"); return {text,provider:"pollinations" as AIProvider}; }));
+  racers.push(sleep(2500).then(async()=>{ const text=await tryPollinations(prompt,temperature); if(!text) throw new Error("pollinations"); return {text,provider:"pollinations" as AIProvider}; }));
   try { return await Promise.any(racers); } catch { return { text: FALLBACK_TEXT, provider: "fallback" }; }
 }
 
@@ -378,7 +353,7 @@ export async function pingProviders(){
   const tests:[string,string,string|undefined,string][]=[
     ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"openai/gpt-oss-20b"],
     ["openrouter","https://openrouter.ai/api/v1/chat/completions",process.env.OPENROUTER_API_KEY,"openrouter/free"],
-    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,"qwen/qwen3-next-80b-a3b-instruct"],
+    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,"nvidia/nemotron-3.5-lightning-30b-a3b"],
     ["huggingface","https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct"],
   ];
   const out:Record<string,unknown>={};
