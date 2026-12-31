@@ -35,6 +35,7 @@ export function flagSentences(text: string, limit = 6): SentenceFlag[] {
       if (avg && Math.abs(words.length - avg) < 3 && words.length > 14) { score += 12; reasons.push("same length as neighbours"); }
       if (!/\b\w+'(t|s|re|ve|ll|d)\b/i.test(sentence) && words.length > 16) { score += 8; reasons.push("no contractions"); }
       const longWords = words.filter((w) => w.length >= 10).length;
+      if (/\b\w+,\s+\w+,?\s+and\s+\w+\b/.test(sentence)) { score += 10; reasons.push("neat three-item list"); }
       if (longWords >= 3) { score += longWords * 4; reasons.push("many long formal words"); }
       return { sentence, score, reasons };
     })
