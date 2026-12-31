@@ -136,7 +136,7 @@ export async function POST(req:Request){
  }
  // Provider variance: a bad run can ship local-rhythm text scoring 40%+.
  // Short/medium text gets fresh best-of-3 attempts until target or time.
- for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=700&&Date.now()-started<7000;extra++){
+ for(let extra=0;extra<2&&bestScore.e.avgAi>=targetAvg&&wordCount(original)<=250&&Date.now()-started<7000;extra++){
    const r=await humanizeChunk(original,tone,extra*13+5,engineFeedback(best),3);
    if(r.ok){const sc=scoreCandidate(r.text,original);history.push(`fresh attempt ${extra+1}: avg ${sc.e.avgAi}% worst ${sc.e.worstAi}%`);if(sc.total<bestScore.total){best=r.text;bestScore=sc;providersUsed.add(r.provider);}}
  }
