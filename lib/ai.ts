@@ -59,7 +59,7 @@ async function tryGroq(
           Authorization: `Bearer ${groqKey}`,
         },
         body: JSON.stringify({
-          model: attempt===0?(process.env.GROQ_MODEL ?? "openai/gpt-oss-120b"):"llama-3.3-70b-versatile",
+          model: attempt===0?(process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile"):"openai/gpt-oss-120b",
           messages: [
             {
               role: "system",
@@ -72,7 +72,7 @@ async function tryGroq(
           max_tokens: maxTokens,
           reasoning_effort: "low",
         }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(8000),
       });
 
       if (res.ok) {
@@ -104,7 +104,7 @@ async function tryGemini(
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
   const model = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
-  for (const modelTry of [model,"gemini-2.0-flash-lite"]) { try {
+  for (const modelTry of ["gemini-2.0-flash-lite",model]) { try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelTry)}:generateContent`,
       {
@@ -115,7 +115,7 @@ async function tryGemini(
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature, maxOutputTokens: maxTokens, thinkingConfig: { thinkingBudget: 0 } },
         }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(8000),
       },
     );
     if (!res.ok) continue;
@@ -157,7 +157,7 @@ async function tryOpenRouter(
         temperature,
         max_tokens: maxTokens,
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -177,7 +177,7 @@ async function tryOpenAICompat(url:string,key:string|undefined,model:string,prom
   if(!key) return null;
   try{ const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},
     body:JSON.stringify({model,messages:[{role:"system",content:SYSTEM_PROMPT},{role:"user",content:prompt}],temperature,max_tokens:maxTokens,reasoning_effort:"low"}),
-    signal:AbortSignal.timeout(12000)});
+    signal:AbortSignal.timeout(9000)});
     if(!res.ok) return null;
     const d=await res.json() as {choices?:{message?:{content?:string}}[]};
     return d.choices?.[0]?.message?.content?.trim()||null;
@@ -251,7 +251,7 @@ export async function generateText(
   const hit=promptCache.get(ck); if(hit&&Date.now()-hit.at<600000) return {text:hit.text,provider:hit.provider};
   const out=await Promise.race([
     generateTextInner(prompt, opts),
-    sleep(13000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
+    sleep(15000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
   ]);
   if(out.provider!=="fallback"){ if(promptCache.size>200)promptCache.clear(); promptCache.set(ck,{...out,at:Date.now()}); }
   return out;
@@ -278,18 +278,14 @@ async function generateTextInner(
   const ordered = [...chain.slice(start), ...chain.slice(0, start)];
   // Race configured providers in parallel (sequential fallback x7 timeouts
   // exceeded Vercel 60s). First success wins; pollinations only if all fail.
-  const keyed = ordered.filter(([p])=>p!=="pollinations");
-  // Race only the first 2 rotated providers; racing all 6 per chunk
-  // rate-limits every free tier on long documents. Rest are fallback.
-  for (const group of [keyed.slice(0,2), keyed.slice(2)]) {
-    if (!group.length) continue;
-    try {
-      return await Promise.any(group.map(async ([provider,fn])=>{ const text=await fn(); if(!text) throw new Error(provider); return {text,provider}; }));
-    } catch { /* try next group */ }
-  }
-  const text = await tryPollinations(prompt, temperature);
-  if (text) return { text, provider: "pollinations" };
-  return { text: FALLBACK_TEXT, provider: "fallback" };
+  // Parallel race: every configured safe provider at once, fastest wins.
+  // Unconfigured providers are skipped instantly (no timeout burn).
+  const envFor:Record<string,string|undefined>={groq:process.env.GROQ_API_KEY,gemini:process.env.GEMINI_API_KEY,openrouter:process.env.OPENROUTER_API_KEY,nvidia:process.env.NVIDIA_API_KEY,huggingface:process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,cloudflare:process.env.CLOUDFLARE_API_TOKEN,minicpm:process.env.MINICPM_API_KEY,xai:process.env.XAI_API_KEY};
+  const keyed = ordered.filter(([p])=>p!=="pollinations"&&envFor[p]);
+  const racers = keyed.map(async ([provider,fn])=>{ const text=await fn(); if(!text) throw new Error(provider); return {text,provider}; });
+  // Pollinations hedged in after 4s only if keyed providers are slow.
+  racers.push(sleep(4000).then(async()=>{ const text=await tryPollinations(prompt,temperature); if(!text) throw new Error("pollinations"); return {text,provider:"pollinations" as AIProvider}; }));
+  try { return await Promise.any(racers); } catch { return { text: FALLBACK_TEXT, provider: "fallback" }; }
 }
 
 export interface ChunkResult {
@@ -389,11 +385,11 @@ export async function pingProviders(){
   await Promise.all(tests.map(async([name,url,key,model])=>{
     if(!key){out[name]="no-key";return;}
     const t=Date.now();
-    try{const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},body:JSON.stringify({model,messages:[{role:"user",content:"Say OK"}],max_tokens:5}),signal:AbortSignal.timeout(12000)});
+    try{const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},body:JSON.stringify({model,messages:[{role:"user",content:"Say OK"}],max_tokens:5}),signal:AbortSignal.timeout(9000)});
       out[name]={status:r.status,ms:Date.now()-t,body:(await r.text()).slice(0,180)};}catch(e){out[name]={error:String(e).slice(0,120),ms:Date.now()-t};}
   }));
   // Gemini separately
   const gk=process.env.GEMINI_API_KEY; const model=process.env.GEMINI_MODEL??"gemini-2.5-flash";
-  if(!gk) out.gemini="no-key"; else {const t=Date.now(); try{const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":gk},body:JSON.stringify({contents:[{parts:[{text:"Say OK"}]}],generationConfig:{maxOutputTokens:5}}),signal:AbortSignal.timeout(12000)}); out.gemini={model,status:r.status,ms:Date.now()-t,body:(await r.text()).slice(0,180)};}catch(e){out.gemini={error:String(e).slice(0,120)};}}
+  if(!gk) out.gemini="no-key"; else {const t=Date.now(); try{const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":gk},body:JSON.stringify({contents:[{parts:[{text:"Say OK"}]}],generationConfig:{maxOutputTokens:5}}),signal:AbortSignal.timeout(9000)}); out.gemini={model,status:r.status,ms:Date.now()-t,body:(await r.text()).slice(0,180)};}catch(e){out.gemini={error:String(e).slice(0,120)};}}
   return out;
 }

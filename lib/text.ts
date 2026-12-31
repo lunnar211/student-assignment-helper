@@ -355,6 +355,8 @@ export function repairDegenerate(text: string): string {
     .replace(/\b(and|but|or)\s*,\s*([.!?;])/gi, "$2")
     .replace(/([.!?])\s*(and|but|or)\s*([.!?;])/gi, "$1")
     .replace(/;\s*;/g, ";")
+    .replace(/([.!?])\s*,\s*/g, "$1 ")
+    .replace(/\s+,/g, ",")
     .replace(/([.!?])([A-Z])/g, "$1 $2")
     .replace(/\s+([,.!?;:])/g, "$1")
     .replace(/([,.!?;:])(\S)/g, "$1 $2")
@@ -395,9 +397,7 @@ export function aggressiveRhythm(text: string): string {
   }).join(" ")).join("\n\n");
   // Diversify repeated sentence starters (It/This/That, The/A) — a strong
   // detector signal, and plain better writing.
-  let itCount = 0, theCount = 0;
-  out = out.replace(/(^|[.!?]\s+)It\s+/g, (m, pre) => { itCount++; return pre + (itCount % 3 === 2 ? "That " : itCount % 3 === 0 ? "This " : "It "); });
-  out = out.replace(/(^|[.!?]\s+)The\s+/g, (m, pre) => { theCount++; return pre + (theCount % 2 === 0 ? "A " : "The "); });
+  // (Starter swapping The->A / It->That broke grammar; removed.)
   return repairDegenerate(out);
 }
 export function humanRhythm(text: string): string {
@@ -410,7 +410,7 @@ export function humanRhythm(text: string): string {
     .replace(/\bin order to\b/gi,"to").replace(/\ba large number of\b/gi,"many")
     .replace(/\bdemonstrates\b/gi,"shows").replace(/\bdemonstrate\b/gi,"show")
     .replace(/\bindicates\b/gi,"shows").replace(/\bapproximately\b/gi,"about")
-    .replace(/\bsignificant\b/gi,"big").replace(/\bsignificantly\b/gi,"a lot")
+    .replace(/\bsignificant\b/gi,"big").replace(/\bsignificantly\b/gi,"")
     .replace(/\bessential\b/gi,"needed").replace(/\bvarious\b/gi,"different")
     .replace(/\bnumerous\b/gi,"many").replace(/\bregarding\b/gi,"about")
     .replace(/\bconcerning\b/gi,"about").replace(/\bpreviously\b/gi,"before")
