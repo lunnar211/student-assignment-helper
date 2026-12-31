@@ -1098,7 +1098,7 @@ function inflect(rep: string, form: "plural" | "past" | "ing" | "ly" | "er" | "e
  *  ALT choices so a re-rewrite from the original actually differs. */
 function synonymFor(word: string, round: number): string | null {
   const lower = word.toLowerCase();
-  const maps = round >= 2 ? [ALT_SYNONYMS, LOCAL_SYNONYMS] : [LOCAL_SYNONYMS];
+  const maps = round === 3 ? [LOCAL_SYNONYMS, ALT_SYNONYMS] : round >= 4 ? [ALT_SYNONYMS] : round >= 2 ? [ALT_SYNONYMS, LOCAL_SYNONYMS] : [LOCAL_SYNONYMS];
   for (const m of maps) if (m[lower]) return m[lower];
   const tries: [RegExp, string[], "plural" | "past" | "ing" | "ly" | "er" | "est"][] = [
     [/ies$/, ["y"], "plural"],

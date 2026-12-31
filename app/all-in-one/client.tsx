@@ -18,6 +18,7 @@ import {
   Wand2,
   Wrench,
   XCircle,
+  AlertTriangle,
 } from "lucide-react";
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell } from "docx";
 import {
@@ -45,7 +46,7 @@ const MAX_FILE_MB = 10;
 const EXAMPLE_TEXT =
   "Education is very important for every student. Moreover, it is important to note that education plays a crucial role in todays fast-paced world. Their are many benefits of education, it help students to learn new things and it makes there future better. In conclusion, education is the key to success and it is essential to everyones life.";
 
-type StepStatus = "idle" | "running" | "done" | "failed";
+type StepStatus = "idle" | "running" | "done" | "partial" | "failed"; // partial = finished, usable result, threshold not fully met (amber, not a hang/error)
 
 interface StepState {
   status: StepStatus;
@@ -215,15 +216,23 @@ function targetedSecondPass(sections: string[], outputs: string[]): { outputs: s
     // Reference-list sections stay verbatim by design; never target them.
     const refLines = orig.split("\n").filter((l) => /^[A-Z][A-Za-z'-]+,\s+[A-Z]\.\s/.test(l.trim())).length;
     if (refLines >= 3) return cur;
-    if (bm.sim < 65 && bm.phrase < 15) return cur;
+    if (bm.sim < 65 && bm.phrase < 15 && bm.ai < 20) return cur;
     attempted++;
-    for (const round of [2, 3]) {
-      if (bm.sim < 65 && bm.phrase < 15) break;
-      const cand = strongLocalRewrite(orig, round);
+    // Auto rounds until thresholds met: variant rounds + chained rewrites
+    // (r2 output re-rewritten with r3 choices compounds the change).
+    const candidates = [
+      strongLocalRewrite(orig, 2),
+      strongLocalRewrite(orig, 3),
+      strongLocalRewrite(orig, 4),
+      strongLocalRewrite(strongLocalRewrite(orig, 2), 3),
+      strongLocalRewrite(strongLocalRewrite(orig, 3), 4),
+    ];
+    for (const cand of candidates) {
+      if (bm.sim < 65 && bm.phrase < 15 && bm.ai < 20) break;
       if (cand === best || !preserves(orig, cand)) continue;
       const cm = metrics(orig, cand);
-      const gain = (bm.sim + bm.phrase) - (cm.sim + cm.phrase);
-      if (gain >= 2 && cm.ai <= bm.ai + 10) { best = cand; bm = cm; }
+      const gain = (bm.sim + bm.phrase + Math.max(0, bm.ai - 20) / 2) - (cm.sim + cm.phrase + Math.max(0, cm.ai - 20) / 2);
+      if (gain >= 1.5 && cm.ai <= bm.ai + 12) { best = cand; bm = cm; }
     }
     if (best !== cur) redone++;
     return best;
@@ -354,8 +363,9 @@ export default function AllInOnePage() {
       finalText = repairDegenerate(targeted.outputs.join("\n\n"));
       const sim0 = localSimilarity(original, finalText);
       updateStep(2, "done", `${wordCount(finalText)} words rewritten in one pass`);
-      updateStep(3, rw.localSections > 0 ? "failed" : "done",
-        `${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time), ${targeted.redone}/${targeted.attempted} targeted second-pass — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
+      const humanizePass = sim0.similarity < 70 && phraseSimilarity(original, finalText) < 20;
+      updateStep(3, humanizePass ? "done" : "partial",
+        `${humanizePass ? "Finished ✓" : "Finished — partial (still improving needed, download works)"} · ${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time), ${targeted.redone}/${targeted.attempted} targeted second-pass — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
 
       // Step 5: grammar auto-fix, verified by actual diff.
       updateStep(4, "running");
@@ -371,8 +381,8 @@ export default function AllInOnePage() {
             ? `${g.appliedFixes ?? fixes.length} grammar fixes applied (verified: text changed)`
             : "Grammar checked — no changes needed");
           if (!diff) fixes = [];
-        } else updateStep(4, "failed", "Grammar service busy — final text shown without this pass, download still works");
-      } else updateStep(4, "failed", "Skipped (stop/time cap) — partial result below");
+        } else updateStep(4, "partial", "Finished — partial: grammar service busy — final text shown without this pass, download still works");
+      } else updateStep(4, "partial", "Skipped (stop/time cap) — partial result below, download works");
 
       // Background steps 1+2, capped wait.
       const capWait = <T,>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("cap")), 4000))]);
@@ -380,11 +390,11 @@ export default function AllInOnePage() {
       if (grammarFirst.status === "fulfilled" && grammarFirst.value.ok && !grammarFirst.value.data.error) {
         grammarBeforeCount = ((grammarFirst.value.data as unknown as GrammarResponse).matches ?? []).length;
         updateStep(0, "done", grammarBeforeCount === 0 ? "No issues found" : `${grammarBeforeCount} issues found`);
-      } else updateStep(0, "failed", "couldn't run this step");
+      } else updateStep(0, "partial", "Couldn't run this check — rewrite still finished below");
       if (detectFirst.status === "fulfilled" && detectFirst.value.ok && typeof detectFirst.value.data.score === "number") {
         aiBefore = detectFirst.value.data as unknown as DetectResult;
         updateStep(1, "done", `${aiBefore.score}% likely AI — ${aiBefore.verdict}`);
-      } else updateStep(1, "failed", "couldn't run this step");
+      } else updateStep(1, "partial", "Couldn't run this check — rewrite still finished below");
 
       // Step 6 local instant: similarity + AI re-check (no API round trip).
       const similarity = localSimilarity(original, finalText);
@@ -392,11 +402,11 @@ export default function AllInOnePage() {
       const aiAfter: DetectResult = { score: ens.avgAi, verdict: ens.avgAi < 30 ? "Likely human-written" : ens.avgAi < 55 ? "Mixed — some AI-like patterns" : "Likely AI-written", reasons: [], stats: { words: wordCount(finalText), sentences: sentences(finalText).length, avgSentenceLength: 0, sentenceLengthStdDev: 0, repeatedTrigrams: 0, aiPhraseHits: [] } };
       const verdict = evaluateLoop(finalText, similarity.similarity, formatInfo);
       const secs = Math.round((Date.now() - startedAt) / 1000);
-      updateStep(5, verdict.pass ? "done" : "failed",
-        `Word similarity ${similarity.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}% · local AI avg ${ens.avgAi}% (worst ${ens.worstAi}%) · finished in ${secs}s${verdict.pass ? " · PASS" : " · " + verdict.reasons.join("; ")}`);
+      updateStep(5, verdict.pass ? "done" : "partial",
+        `${verdict.pass ? "Finished ✓ PASS" : "Finished — PARTIAL (not stuck; result below is downloadable)"} · Word similarity ${similarity.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}% · local AI avg ${ens.avgAi}% (worst ${ens.worstAi}%) · finished in ${secs}s${verdict.pass ? "" : " · Still: " + verdict.reasons.join("; ")}`);
       setLoopNote(stopped
         ? `Stopped/time cap at ${secs}s — partial result kept and downloadable. Run again to finish remaining sections (done sections are cached).`
-        : `Done in ${secs}s (cap ${Math.round(budgetMs / 1000)}s) — one pass + targeted second pass on failing sections only. Word similarity counts shared vocabulary (subject terms naturally stay); phrase overlap is the near-verbatim copying signal. Local scores are estimates; external detectors (ZeroGPT etc.) can still flag it. No bypass guarantee.`);
+        : `${verdict.pass ? "✅ PASS" : "⚠️ PARTIAL — finished, not stuck"} in ${secs}s (cap ${Math.round(budgetMs / 1000)}s). Download buttons below always work. One pass + auto targeted rounds on failing sections only. Word similarity counts shared vocabulary (subject terms naturally stay); phrase overlap is the near-verbatim copying signal. Local scores are estimates; external detectors (ZeroGPT etc.) can still flag it. No bypass guarantee.`);
       setResult({ loops: 1, verdict, loopHistory: [`Single pass ${secs}s: ${rw.aiSections} AI + ${rw.localSections} local sections, similarity ${similarity.similarity}%, phrase ${phraseSimilarity(original, finalText)}%, AI avg ${ens.avgAi}%`],
         original, finalText, aiBefore, aiAfter, paraphrased: null, humanized: finalText, grammarBeforeCount, fixes, similarity });
     } catch {
@@ -609,8 +619,10 @@ export default function AllInOnePage() {
         >
           <h2 className="text-sm font-semibold text-slate-900">
             {running
-              ? `Working… step ${runningStep + 1} of ${STEP_DEFS.length}`
-              : "All steps finished"}
+              ? `Working… ${elapsed}s · step ${Math.max(1, runningStep + 1)} of ${STEP_DEFS.length} — progress below, Stop keeps partial`
+              : result?.verdict
+                ? (result.verdict.pass ? "✅ Finished — PASS · download below" : "⚠️ Finished — PARTIAL (not stuck) · download below")
+                : "All steps finished — download below"}
           </h2>
           <ul className="mt-4 space-y-3">
             {STEP_DEFS.map((step, i) => {
@@ -624,6 +636,9 @@ export default function AllInOnePage() {
                     {state.status === "done" && (
                       <CheckCircle2 className="h-5 w-5 text-emerald-500" />
                     )}
+                    {state.status === "partial" && (
+                      <AlertTriangle className="h-5 w-5 text-amber-500" />
+                    )}
                     {state.status === "failed" && (
                       <XCircle className="h-5 w-5 text-rose-500" />
                     )}
@@ -636,7 +651,7 @@ export default function AllInOnePage() {
                   <span className="min-w-0 flex-1">
                     <span
                       className={`block text-sm font-semibold ${
-                        state.status === "failed" ? "text-rose-700" : "text-slate-900"
+                        state.status === "failed" ? "text-rose-700" : state.status === "partial" ? "text-amber-700" : "text-slate-900"
                       }`}
                     >
                       {step.title}
@@ -806,7 +821,7 @@ export default function AllInOnePage() {
             </div>
 
             
-            {result.verdict && <div className="card mt-5 p-5"><h3 className="text-sm font-semibold">{result.verdict.pass ? "✅ Loop PASS" : "⚠️ Loop finished — best round kept"} · {result.loops} round{result.loops===1?"":"s"}</h3><ul className="mt-2 space-y-1 text-xs text-slate-600">{result.loopHistory.map((h,i)=><li key={i}>{h}</li>)}</ul><p className="mt-2 text-xs">{result.verdict.format.detail}</p>{!result.verdict.pass && <p className="mt-1 text-xs text-rose-600">Still: {result.verdict.reasons.join("; ")} — no detector pass is guaranteed; adding your own words helps most.</p>}</div>}
+            {result.verdict && <div className="card mt-5 p-5"><h3 className="text-sm font-semibold">{result.verdict.pass ? "✅ Finished — PASS" : "⚠️ Finished — PARTIAL (not stuck, download above works)"} · {result.loops} round{result.loops===1?"":"s"}</h3><ul className="mt-2 space-y-1 text-xs text-slate-600">{result.loopHistory.map((h,i)=><li key={i}>{h}</li>)}</ul><p className="mt-2 text-xs">{result.verdict.format.detail}</p>{!result.verdict.pass && <p className="mt-1 text-xs text-rose-600">Still: {result.verdict.reasons.join("; ")} — no detector pass is guaranteed; adding your own words helps most.</p>}</div>}
             {/* Multi-detector comparison */}
             <div className="card mt-5 p-5 sm:p-6 overflow-x-auto">
               <h3 className="text-sm font-semibold text-slate-900">How humanized? 7 detector methods compared (ZeroGPT/JustDone/GPTZero/QuillBot/Solvely-style)</h3>
