@@ -24,6 +24,8 @@ function validChunk(out:string,input:string){
   const lo=wordCount(input)<=180?0.65:0.80, hi=wordCount(input)<=180?1.50:1.30; if(r<lo||r>hi)return false;
   const nums=input.match(/\d+(?:\.\d+)?%?/g)||[]; if(nums.some(n=>!out.includes(n)))return false;
   const cites=input.match(/\([^)]*\d{4}[^)]*\)/g)||[]; if(cites.some(c=>!out.includes(c)))return false;
+  const outCites=out.match(/\([^)]*\d{4}[^)]*\)/g)||[]; if(outCites.some(c=>!input.includes(c)))return false; // no invented citations
+  const outNums=out.match(/\d+(?:\.\d+)?%?/g)||[]; if(outNums.some(n=>!input.includes(n)))return false; // no invented numbers
   if(/found this|desk last night|break from the books|CITATION\d|late nights and early mornings|lecturers actually care/i.test(out))return false;
   // Fidelity: must share real content words with input (rejects unrelated
   // hallucinated candidates from flaky free providers).
