@@ -347,7 +347,9 @@ export function scrubCliches(text: string): string {
  *  detectors weigh most. Facts unchanged. */
 /** Repair degenerate model output: duplicated words, glued punctuation. */
 export function repairDegenerate(text: string): string {
-  return text
+  const decimals: string[] = [];
+  text = text.replace(/\b\d+\.\d+%?\b|et al\.,/g, (m) => { decimals.push(m); return `\u0002${decimals.length - 1}\u0002`; });
+  const repaired = text
     .replace(/\b(\w+)(\s+\1\b)+/gi, "$1")
     .replace(/\band\s+but\b/gi, "but")
     .replace(/,\s*but\s*,/gi, ", but")
@@ -370,6 +372,7 @@ export function repairDegenerate(text: string): string {
     .replace(/\bi\b/g, "I")
     .replace(/([.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase())
     .replace(/^\s*([a-z])/, (_m, c) => c.toUpperCase());
+  return repaired.replace(/\u0002(\d+)\u0002/g, (_m, i) => decimals[Number(i)] ?? _m);
 }
 /** Aggressive deterministic polish: split long sentences, contractions,
  *  plain words. Used when detector score still fails after AI passes. */
@@ -432,7 +435,7 @@ export function humanRhythm(text: string): string {
     .replace(/\bin order to\b/gi,"to").replace(/\ba large number of\b/gi,"many")
     .replace(/\bdemonstrates\b/gi,"shows").replace(/\bdemonstrate\b/gi,"show")
     .replace(/\bindicates\b/gi,"shows").replace(/\bapproximately\b/gi,"about")
-    .replace(/\bsignificant\b/gi,"big").replace(/\bsignificantly\b/gi,"")
+    .replace(/\bsignificant\b/gi,"major").replace(/\bsignificantly\b/gi,"")
     .replace(/\bessential\b/gi,"needed").replace(/\bvarious\b/gi,"different")
     .replace(/\bnumerous\b/gi,"many").replace(/\bregarding\b/gi,"about")
     .replace(/\bconcerning\b/gi,"about").replace(/\bpreviously\b/gi,"before")
@@ -447,6 +450,9 @@ export function humanRhythm(text: string): string {
     .replace(/\bthere is\b/gi,"there's").replace(/\byou are\b/gi,"you're")
     .replace(/\bwe are\b/gi,"we're").replace(/\bthey are\b/gi,"they're")
     .replace(/\bwill not\b/gi,"won't").replace(/\bshould not\b/gi,"shouldn't")
+    .replace(/\bwould not\b/gi,"wouldn't").replace(/\bcould not\b/gi,"couldn't")
+    .replace(/\bhave not\b/gi,"haven't").replace(/\bhad not\b/gi,"hadn't")
+
     .replace(/\bindividuals\b/gi,"people").replace(/\bdevelopment\b/gi,"growth")
     .replace(/\bcomprehensive\b/gi,"full").replace(/\beffectively\b/gi,"well")
     .replace(/\bparticularly\b/gi,"especially").replace(/\bspecifically\b/gi,"in particular")
@@ -516,11 +522,11 @@ export function humanRhythm(text: string): string {
  * but a section is NEVER silently kept in the original words. Citations,
  * numbers and heading lines are preserved. */
 const LOCAL_SYNONYMS: Record<string, string> = {
-  important:"key", significant:"major", crucial:"vital", essential:"needed", various:"different",
+  important:"central", significant:"major", crucial:"vital", essential:"needed", various:"different",
   numerous:"many", approximately:"about", sufficient:"enough", demonstrates:"shows", demonstrate:"show",
   indicates:"shows", indicate:"show", provides:"gives", provide:"give", requires:"needs", require:"need",
   includes:"covers", include:"cover", involves:"means", involve:"mean", contains:"holds", contain:"hold",
-  obtained:"got", obtain:"get", achieved:"reached", achieve:"reach", improved:"better", improve:"better",
+  obtained:"got", obtain:"get", achieved:"reached", achieve:"reach", improved:"enhanced", improve:"enhance",
   developed:"built", develop:"build", created:"made", create:"make", produced:"made", produce:"make",
   increased:"rose", increase:"rise", decreased:"fell", decrease:"fall", reduced:"cut", reduce:"cut",
   enhanced:"improved", enhance:"improve", conducted:"done", conduct:"do",
@@ -545,15 +551,15 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   method:"way", methods:"ways", approach:"way", approaches:"ways", technique:"way", techniques:"ways",
   process:"method", procedure:"method", system:"setup", structure:"setup", framework:"setup",
   knowledge:"learning", understanding:"grasp", information:"material", evidence:"proof", research:"study",
-  education:"schooling", skills:"abilities",
+  education:"learning", skills:"abilities",
   ability:"skill", abilities:"skills", performance:"results", 
   quantity:"amount", 
   minority:"few", portion:"part", section:"part", component:"part", components:"parts", element:"part",
   elements:"parts", feature:"trait", features:"traits", characteristic:"trait", characteristics:"traits",
   purpose:"aim", objective:"goal", objectives:"goals", aim:"goal", goal:"aim", target:"goal",
   result:"outcome", results:"outcomes", outcome:"result", outcomes:"results", effect:"impact", effects:"impacts",
-  impact:"effect", influence:"effect", role:"part", function:"job", functions:"jobs", activity:"task",
-  activities:"tasks", task:"job", tasks:"jobs", work:"effort", effort:"work", attempts:"tries",
+  impact:"effect", influence:"sway", role:"part", function:"job", functions:"jobs", activity:"task",
+  activities:"tasks", task:"job", tasks:"jobs", work:"labour", effort:"endeavour", attempts:"tries",
   issue:"problem", issues:"problems", difficulty:"trouble", difficulties:"troubles", concern:"worry",
   concerns:"worries", solution:"answer", solutions:"answers", decision:"choice", decisions:"choices",
   choice:"decision", choices:"decisions", selection:"choice", leadership:"guidance",
@@ -561,7 +567,7 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   difference:"gap", differences:"gaps", similarity:"likeness", similarities:"likenesses", change:"shift",
   changes:"shifts", growth:"rise", progress:"advance", success:"achievement", failure:"setback",
   material:"content", materials:"items", equipment:"gear",
-  technology:"tech", device:"tool", devices:"tools", tool:"aid", tools:"aids",  usage:"use",  behaviour:"conduct", behavior:"conduct",
+  technology:"digital tech", device:"gadget", devices:"gadgets", tool:"instrument", tools:"instruments",  usage:"use",  behaviour:"conduct", behavior:"conduct",
   attitude:"outlook", attitudes:"outlooks", opinion:"view", opinions:"views", belief:"view", beliefs:"views",
   concept:"idea", concepts:"ideas", theory:"idea", theories:"ideas", principle:"rule", principles:"rules",
   strategy:"plan", strategies:"plans", policy:"rule", policies:"rules", regulation:"rule", regulations:"rules",
@@ -582,8 +588,8 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   special:"particular", unique:"one-off", similar:"comparable", different:"distinct", same:"identical",
   new:"fresh", modern:"current", recent:"latest", early:"first", late:"last", final:"last",
   additional:"extra", extra:"added", further:"more",  another:"a different",
-  several:"a few", much:"a lot of", some:"a number of",
-  every:"each", each:"every", any:"some", first:"earliest", second:"next",
+  several:"a few", some:"a number of",
+  every:"each", each:"every", any:"some", first:"opening", second:"next",
   help:"aid", helps:"aids", helped:"aided", make:"create", makes:"creates", made:"created",
   use:"apply", uses:"applies", used:"applied", using:"applying", get:"gain", gets:"gains",
   give:"offer", gives:"offers", given:"offered", show:"display",
@@ -636,13 +642,13 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   notable:"marked", marked:"clear", gradual:"slow", rapid:"fast", steady:"constant",
   constant:"steady", frequent:"regular", occasional:"infrequent", rare:"uncommon",
   typical:"usual", unusual:"uncommon", standard:"normal", average:"typical",
-  central:"main", key:"central", vital:"essential", critical:"vital",
+  central:"main", key:"central", vital:"essential", critical:"decisive",
   fundamental:"basic", basic:"fundamental", underlying:"root", overall:"general",
   direct:"straight", indirect:"roundabout",
   favourable:"positive", favorable:"positive",
   successful:"effective", unsuccessful:"failed",
   unimportant:"minor", severe:"serious",
-  principal:"main", secondary:"minor",
+  principal:"main", secondary:"lesser",
   initial:"opening",
   ancient:"old", old:"former", former:"previous",
   young:"youthful", adult:"grown-up", human:"people", public:"open", private:"personal",
@@ -662,12 +668,12 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   department:"section", departments:"sections", unit:"section", units:"sections",
   company:"firm", companies:"firms",
   business:"firm", businesses:"firms", industry:"sector", industries:"sectors",
-  market:"trade", economy:"financial system", finance:"money", financial:"money",
+  market:"marketplace", economy:"financial system", finance:"money", financial:"money",
   income:"earnings", salary:"pay", wage:"pay", wages:"pay", employment:"work",
-  unemployment:"joblessness", job:"post", jobs:"posts", career:"working life", careers:"working lives",
+  unemployment:"joblessness",  career:"working life", careers:"working lives",
   health:"wellbeing", disease:"illness", illness:"sickness", treatment:"care",
   patient:"sick person", patients:"sick people", hospital:"clinic", hospitals:"clinics",
-  school:"college", schools:"colleges", college:"school", colleges:"schools",
+  
   university:"institution", universities:"institutions", classroom:"class", classrooms:"classes",
   lesson:"class", lessons:"classes", subject:"topic", subjects:"topics", topic:"subject", topics:"subjects",
   answer:"reply", answers:"replies",
@@ -676,7 +682,7 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   consequence:"effect", consequences:"effects",
   drawback:"disadvantage",
   problem:"difficulty",
-  matter:"issue", matters:"issues",
+  
   remedy:"solution", judgement:"decision", judgment:"decision",
   view:"opinion", views:"opinions",
   idea:"notion", ideas:"notions", notion:"idea", notions:"ideas",
@@ -689,7 +695,7 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   study:"investigation", studies:"investigations",
   investigations:"inquiries",
   appraisal:"evaluation",
-  review:"appraisal", reviews:"appraisals", report:"account", reports:"accounts",
+  review:"survey", reviews:"surveys", report:"account", reports:"accounts",
   account:"report", accounts:"reports", record:"document", records:"documents",
   document:"paper", documents:"papers", text:"passage", texts:"passages",
   article:"paper", articles:"papers", chapter:"section", chapters:"sections",
@@ -712,8 +718,8 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   expertise:"knowledge",
   skill:"competence", competence:"skill",
   capability:"ability", capabilities:"abilities",
-  instruction:"training",
-  learning:"education", teaching:"instruction",
+  instruction:"guidance",
+  learning:"study", teaching:"tuition",
   comprehension:"understanding",
   interaction:"communication", contact:"communication",
   association:"relationship",
@@ -745,7 +751,7 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   consider:"think about", considers:"thinks about",
   assessments:"reviews",
   literature:"published work", published:"printed",
-  claim:"argument", claims:"arguments", argument:"case", arguments:"cases",
+  claim:"assertion", claims:"assertions", argument:"case", arguments:"cases",
   perspective:"viewpoint", perspectives:"viewpoints",
   processes:"methods", procedures:"methods",
   practice:"custom", practices:"customs", custom:"practice", habit:"custom",
@@ -759,12 +765,371 @@ const LOCAL_SYNONYMS: Record<string, string> = {
   risk:"danger", risks:"dangers",
   danger:"risk", threat:"danger", threats:"dangers",
 };
+
+/* Extra academic coverage: real assignments use far more vocabulary than
+ * the base map; without these, unique-word similarity stays ~80%. */
+Object.assign(LOCAL_SYNONYMS, {
+  access:"availability", account:"description", acquire:"gain",
+  adapt:"adjust", adequate:"sufficient", adopt:"take up",
+  advance:"progress", affect:"influence", agree:"accept",
+  analyse:"examine", argue:"contend", arise:"emerge",
+  assess:"evaluate", assume:"suppose", assumption:"supposition",
+  assumptions:"suppositions", attempt:"effort", attract:"draw",
+  avoid:"prevent", aware:"conscious", behalf:"part",
+  behaviour:"conduct", believe:"think", belong:"fit",
+  broaden:"widen", capacity:"capability", cause:"reason",
+  certain:"particular", characterise:"describe", circumstances:"situation",
+  collect:"gather", combine:"join", compare:"contrast",
+  complete:"finish", conclude:"end", condition:"circumstance",
+  confirm:"verify", consider:"examine", consist:"comprise",
+  construct:"build", consult:"ask", contribute:"add",
+  control:"manage", convince:"persuade", count:"number",
+  debate:"discussion", decade:"ten years", decades:"decades",
+  decide:"choose", define:"describe", demand:"requirement",
+  demands:"requirements", deny:"reject", depend:"rely",
+  derive:"obtain", design:"plan", despite:"in spite of",
+  detail:"particular", details:"particulars", determine:"decide",
+  differ:"vary", distribute:"share out", divide:"split",
+  document:"record", domain:"area", economic:"financial",
+  emerge:"appear", emphasis:"stress", employ:"use",
+  encounter:"meet", encourage:"promote", engage:"involve",
+  enormous:"huge", enrol:"register", entail:"involve",
+  enter:"join", entire:"complete", equip:"provide",
+  equivalent:"equal", estimate:"judge", ethics:"morals",
+  eventual:"final", evidence:"proof", evolve:"develop",
+  exceed:"surpass", exclude:"leave out", exhibit:"show",
+  expand:"extend", expect:"anticipate", experience:"encounter",
+  experiment:"trial", expert:"specialist", experts:"specialists",
+  explain:"clarify", explicit:"clear", expose:"reveal",
+  extend:"widen", extent:"degree", external:"outside",
+  facilitate:"assist", fail:"not succeed", familiar:"accustomed",
+  favour:"prefer", feature:"characteristic", focus:"concentrate",
+  follow:"pursue", formal:"official", former:"previous",
+  formulate:"devise", foundation:"base", function:"operate",
+  fundamental:"basic", furthermore:"moreover", generate:"produce",
+  govern:"rule", grade:"level", grant:"give",
+  guarantee:"ensure", guideline:"rule", guidelines:"rules",
+  hence:"therefore", hypothesis:"theory", identify:"recognise",
+  ignore:"overlook", illustrate:"show", image:"picture",
+  immediate:"instant", impact:"influence", implement:"carry out",
+  imply:"suggest", impose:"force", incentive:"motivation",
+  incident:"event", income:"earnings", indicate:"point to",
+  individual:"single", inevitable:"unavoidable", infer:"deduce",
+  initial:"first", initiate:"begin", innovate:"introduce",
+  input:"contribution", insert:"put in", inspect:"examine",
+  instance:"example", institute:"establish", instruct:"teach",
+  integrate:"combine", intend:"plan", intense:"strong",
+  interact:"communicate", internal:"inside", interpret:"explain",
+  intervene:"step in", introduce:"present", investigate:"examine",
+  invest:"spend", involve:"include", isolate:"separate",
+  item:"thing", justify:"defend", label:"name",
+  lack:"absence", largely:"mainly", latter:"second",
+  layer:"level", lecture:"talk", legislation:"law",
+  leisure:"free time", licence:"permit", likewise:"similarly",
+  link:"connect", locate:"find", maintain:"preserve",
+  manipulate:"handle", manual:"handbook", margin:"edge",
+  mature:"developed", maximum:"greatest", mechanism:"system",
+  medium:"means", mention:"refer to", merely:"only",
+  migrate:"move", minimum:"least", minister:"official",
+  mode:"way", modify:"change", monitor:"watch",
+  motivate:"encourage", mutual:"shared", nevertheless:"however",
+  notion:"idea", objective:"aim", obtain:"acquire",
+  obvious:"clear", occupy:"fill", occur:"happen",
+  odd:"strange", offset:"balance", ongoing:"continuing",
+  outcome:"result", output:"production", overall:"general",
+  overlap:"coincide", overseas:"abroad", panel:"group",
+  paradigm:"model", paragraph:"passage", parameter:"factor",
+  participate:"take part", partner:"associate", passive:"inactive",
+  perceive:"see", percent:"per cent", period:"phase",
+  persist:"continue", perspective:"viewpoint", phase:"stage",
+  phenomenon:"occurrence", philosophy:"thinking", physical:"bodily",
+  plus:"advantage", portion:"share", pose:"present",
+  positive:"favourable", potential:"possible", practise:"exercise",
+  precede:"come before", precise:"exact", predict:"forecast",
+  predominantly:"mainly", preliminary:"initial", premise:"assumption",
+  preparation:"readiness", presence:"existence", preserve:"protect",
+  presumably:"probably", previous:"prior", primary:"chief",
+  prime:"main", principal:"chief", principle:"rule",
+  prior:"earlier", priority:"precedence", proceed:"continue",
+  process:"procedure", promote:"encourage", prompt:"cause",
+  proportion:"share", prospect:"outlook", protocol:"procedure",
+  publication:"printing", publish:"print", purchase:"buying",
+  pursue:"follow", qualitative:"descriptive", quantitative:"numerical",
+  quote:"cite", radical:"extreme", random:"chance",
+  range:"scope", ratio:"proportion", react:"respond",
+  recover:"regain", refer:"mention", refine:"improve",
+  reflect:"show", reform:"change", regard:"consider",
+  region:"area", register:"record", regulate:"control",
+  reinforce:"strengthen", reject:"refuse", relax:"ease",
+  release:"free", relevant:"pertinent", reliance:"dependence",
+  relocate:"move", rely:"depend", remark:"comment",
+  remove:"take away", render:"make", replace:"substitute",
+  reply:"answer", report:"account", represent:"symbolise",
+  reproduce:"copy", request:"ask for", require:"need",
+  research:"investigation", reside:"live", resolve:"settle",
+  resource:"material", respond:"reply", restore:"return",
+  restrict:"limit", retain:"keep", reveal:"show",
+  revenue:"income", revise:"amend", revolution:"upheaval",
+  rigid:"strict", route:"path", scenario:"situation",
+  schedule:"timetable", scheme:"plan", scope:"range",
+  section:"part", sector:"area", secure:"obtain",
+  seek:"look for", select:"choose", sequence:"order",
+  series:"sequence", severe:"serious", shift:"change",
+  significant:"important", similar:"alike", simulate:"imitate",
+  site:"place", "so-called":"supposed", sole:"only",
+  somewhat:"rather", source:"origin", specify:"state",
+  sphere:"area", stable:"steady", statistic:"figure",
+  status:"position", straightforward:"simple", stress:"emphasise",
+  strict:"firm", structure:"organisation", style:"manner",
+  submit:"present", subsequent:"following", subsidy:"grant",
+  substitute:"replacement", succeed:"achieve", sufficient:"adequate",
+  summarise:"summarize", supplement:"addition", survey:"study",
+  survive:"live on", sustain:"maintain", symbol:"sign",
+  target:"aim", task:"duty", team:"group",
+  technique:"method", technology:"digital tech", temporary:"short-term",
+  tense:"strained", terminate:"end", territory:"region",
+  text:"passage", theme:"topic", theory:"hypothesis",
+  thereby:"thus", thesis:"argument", topic:"theme",
+  trace:"follow", tradition:"custom", transfer:"move",
+  transform:"change", transit:"movement", transmit:"send",
+  transport:"carry", trend:"tendency", trigger:"cause",
+  ultimate:"final", undergo:"experience", undertake:"carry out",
+  uniform:"consistent", unique:"distinct", utilise:"use",
+  valid:"sound", vary:"differ", vehicle:"means",
+  version:"form", via:"through", virtual:"online",
+  visible:"seen", vision:"view", visual:"pictorial",
+  volume:"amount", voluntary:"willing", welfare:"wellbeing",
+  whereas:"while", widespread:"common", workforce:"workers",
+  workplace:"office", worldwide:"global", worth:"value",
+  yield:"produce", government:"administration", governments:"administrations",
+  policy:"approach", policies:"approaches", classroom:"class",
+  classrooms:"classes", curriculum:"programme of study", literacy:"reading ability",
+  numeracy:"number skills", inequality:"disparity", inequalities:"disparities",
+  distraction:"interruption", distract:"divert", motivation:"drive",
+  engagement:"involvement", achievement:"attainment", attainment:"achievement",
+  outcomes:"results", feedback:"response", assessment:"evaluation",
+  assessments:"evaluations", examination:"exam", examinations:"exams",
+  homework:"home study", textbook:"course book", textbooks:"course books",
+  blackboard:"board", lectures:"talks", lesson:"session",
+  lessons:"sessions", rural:"countryside", urban:"city",
+  wealthy:"rich", poor:"low-income", poverty:"hardship",
+  budget:"funds", budgets:"funds", electricity:"power supply",
+  device:"gadget", devices:"gadgets", computer:"machine",
+  computers:"machines", laptop:"portable computer", laptops:"portable computers",
+  tablet:"touchscreen device", tablets:"touchscreen devices", phone:"mobile",
+  phones:"mobiles", software:"programmes", hardware:"equipment",
+  programme:"scheme", programmes:"schemes", training:"preparation",
+  workshop:"seminar", workshops:"seminars", coaching:"mentoring",
+  pandemic:"epidemic", closure:"shutdown", closures:"shutdowns",
+  remote:"distance", connectivity:"connection", network:"system",
+  platform:"service", platforms:"services", content:"material",
+  materials:"resources", resources:"materials", language:"tongue",
+  languages:"tongues", mother:"parent", citizenship:"civic responsibility",
+  privacy:"confidentiality", safety:"security", critical:"analytical",
+  creativity:"imagination", cooperation:"collaboration", collaborate:"work together",
+  democratic:"representative", identity:"sense of self", belonging:"inclusion",
+  adolescent:"teenager", adolescents:"teenagers", anxiety:"worry",
+  esteem:"confidence", causation:"cause and effect", employer:"boss",
+  employers:"bosses", coding:"programming", programmer:"coder",
+  obsolete:"outdated", durable:"lasting", capacities:"capabilities",
+  communication:"interaction", independent:"self-reliant", independently:"on their own",
+  foundations:"bases", memorise:"learn by heart", memorised:"learnt by heart",
+  conflict:"clash", interest:"concern", interests:"concerns",
+  published:"printed", novelty:"newness", appraisal:"assessment",
+  comparison:"contrast", measure:"indicator", measures:"indicators",
+  claim:"assertion", claims:"assertions", vendor:"seller",
+  vendors:"sellers", marketing:"promotion", recommendation:"suggestion",
+  recommendations:"suggestions", implication:"consequence", implications:"consequences",
+  conclusion:"ending", summary:"overview", argument:"case",
+  arguments:"cases", finding:"discovery", findings:"discoveries",
+  trial:"experiment", trials:"experiments", intervention:"programme",
+  interventions:"programmes", structured:"organised", practice:"exercise",
+  guidance:"direction", average:"mean", standard:"typical",
+  deviation:"variation", deviations:"variations", context:"setting",
+  contexts:"settings", pattern:"trend", patterns:"trends",
+  consistent:"steady", purpose:"aim", purposes:"aims",
+  promise:"pledge", promoters:"advocates", honest:"truthful",
+  honestly:"truthfully", favourable:"positive", unfavourable:"negative",
+  principles:"rules", servant:"helper", expensive:"costly",
+  cheap:"inexpensive", cost:"expense", costs:"expenses",
+  price:"charge", repair:"fix", repaired:"fixed",
+  maintenance:"upkeep", replacement:"renewal", lifetime:"life span",
+  equity:"fairness", disadvantage:"drawback", disadvantaged:"underprivileged",
+  explicitly:"clearly", evaluate:"assess", evaluation:"assessment",
+  decision:"choice", decisions:"choices", future:"coming years",
+  pressure:"strain", political:"governmental", enthusiasm:"eagerness",
+  desire:"wish", appear:"seem", modern:"contemporary",
+  selective:"careful", selectively:"carefully", value:"worth",
+  add:"contribute", adds:"contributes", strengthen:"reinforce",
+  quality:"standard", manageable:"workable", appropriate:"suitable",
+  resistance:"opposition", resist:"oppose", magic:"miracle",
+  solution:"answer", threat:"danger", harmful:"damaging",
+  unequal:"unfair", clearly:"plainly",
+});
+
+/* Round-2/3 alternative choices: applying the SAME deterministic rewrite
+ * again reverses synonyms (key->central, central->main...) and similarity
+ * goes UP — that is why targeted second pass always reported 0. Later
+ * rounds re-rewrite from the ORIGINAL with different choices. */
+const ALT_SYNONYMS: Record<string, string> = {
+  important:"significant", significant:"notable", crucial:"decisive",
+  essential:"indispensable", various:"assorted", numerous:"countless",
+  demonstrates:"illustrates", indicates:"signals", provides:"supplies",
+  requires:"demands", includes:"incorporates", involves:"entails",
+  contains:"comprises", obtained:"acquired", achieved:"attained",
+  improved:"enhanced", developed:"created", created:"generated",
+  increased:"grew", decreased:"dropped", reduced:"lowered",
+  conducted:"carried out", performed:"executed", described:"portrayed",
+  explained:"clarified", discussed:"debated", examined:"inspected",
+  identified:"recognised", determined:"established", established:"founded",
+  implemented:"introduced", maintained:"sustained", ensured:"guaranteed",
+  enabled:"empowered", allowed:"permitted", individuals:"citizens",
+  communities:"societies", environment:"surroundings", development:"advancement",
+  achievement:"accomplishment", opportunity:"opening", challenge:"obstacle",
+  advantage:"benefit", disadvantage:"weakness", benefit:"advantage",
+  aspect:"dimension", method:"technique", approach:"strategy",
+  process:"procedure", system:"mechanism", structure:"framework",
+  knowledge:"expertise", understanding:"comprehension", information:"data",
+  evidence:"data", research:"investigation", education:"instruction",
+  skills:"competencies", ability:"capability", performance:"achievement",
+  purpose:"intention", objective:"target", result:"consequence",
+  effect:"outcome", impact:"influence", role:"function",
+  function:"purpose", activity:"pursuit", issue:"matter",
+  difficulty:"obstacle", concern:"issue", solution:"resolution",
+  decision:"resolution", relationship:"association", difference:"distinction",
+  change:"transformation", growth:"expansion", progress:"development",
+  success:"triumph", material:"substance", technology:"digital tech",
+  device:"apparatus", tool:"implement", behaviour:"actions",
+  attitude:"stance", opinion:"belief", concept:"notion",
+  theory:"framework", principle:"tenet", strategy:"tactic",
+  policy:"approach", requirement:"prerequisite", condition:"circumstance",
+  situation:"scenario", context:"environment", background:"setting",
+  period:"era", stage:"phase", analysis:"examination",
+  evaluation:"appraisal", assessment:"appraisal", finding:"conclusion",
+  data:"figures", value:"benefit", cost:"outlay",
+  total:"complete", main:"principal", primary:"foremost",
+  major:"substantial", large:"considerable", complex:"intricate",
+  simple:"straightforward", difficult:"challenging", strong:"powerful",
+  effective:"productive", useful:"valuable", positive:"constructive",
+  negative:"adverse", appropriate:"proper", necessary:"required",
+  possible:"feasible", likely:"probable", specific:"precise",
+  general:"overall", common:"widespread", similar:"analogous",
+  different:"diverse", new:"novel", modern:"up-to-date",
+  recent:"latest", additional:"further", several:"multiple",
+  help:"assist", make:"produce", use:"employ",
+  get:"obtain", give:"provide", show:"demonstrate",
+  find:"identify", keep:"retain", bring:"introduce",
+  start:"commence", end:"conclude", become:"grow into",
+  remain:"continue to be", seem:"appear to be", cause:"produce",
+  students:"pupils", student:"pupil", teachers:"educators",
+  teacher:"educator", programme:"initiative", curriculum:"course of study",
+  assignment:"project", essay:"composition", suggests:"implies",
+  argues:"maintains", states:"asserts", notes:"observes",
+  highlights:"underlines", emphasises:"underscores", explores:"investigates",
+  assesses:"evaluates", evaluates:"appraises", affects:"influences",
+  contributes:"plays a part", depends:"hinges", supports:"reinforces",
+  addresses:"deals with", receives:"obtains", offers:"presents",
+  represents:"constitutes", academic:"intellectual", social:"societal",
+  cultural:"communal", economic:"fiscal", political:"civic",
+  environmental:"ecological", historical:"past", traditional:"conventional",
+  current:"existing", previous:"preceding", particular:"specific",
+  relevant:"applicable", available:"obtainable", flexible:"adaptable",
+  independent:"autonomous", formal:"structured", detailed:"comprehensive",
+  obvious:"evident", evident:"manifest", limited:"constrained",
+  extensive:"comprehensive", considerable:"significant", notable:"remarkable",
+  gradual:"progressive", rapid:"swift", steady:"stable",
+  frequent:"common", typical:"characteristic", standard:"conventional",
+  central:"core", key:"pivotal", vital:"crucial",
+  fundamental:"essential", direct:"immediate", successful:"triumphant",
+  severe:"acute", government:"authorities", classroom:"schoolroom",
+  literacy:"reading and writing", inequality:"imbalance", distraction:"diversion",
+  motivation:"incentive", engagement:"participation", feedback:"comments",
+  examination:"test", homework:"assignments", textbook:"manual",
+  rural:"provincial", urban:"metropolitan", wealthy:"affluent",
+  poor:"impoverished", poverty:"deprivation", budget:"allocation",
+  electricity:"electric power", internet:"online network", computer:"PC",
+  laptop:"notebook computer", tablet:"slate", phone:"handset",
+  software:"applications", hardware:"machinery", training:"instruction",
+  workshop:"training session", pandemic:"outbreak", remote:"online",
+  access:"availability", content:"subject matter", language:"speech",
+  citizenship:"civic duty", privacy:"secrecy", safety:"protection",
+  creativity:"originality", cooperation:"teamwork", democratic:"electoral",
+  identity:"character", adolescent:"young person", anxiety:"apprehension",
+  employer:"organisation", coding:"software development", obsolete:"superseded",
+  durable:"enduring", capacity:"potential", communication:"exchange",
+  foundation:"groundwork", conflict:"dispute", published:"issued",
+  novelty:"innovation", appraisal:"evaluation", comparison:"parallel",
+  measure:"gauge", claim:"contention", vendor:"supplier",
+  marketing:"advertising", recommendation:"proposal", implication:"ramification",
+  conclusion:"verdict", argument:"reasoning", trial:"test",
+  intervention:"initiative", structured:"systematic", practice:"rehearsal",
+  average:"typical", pattern:"model", consistent:"uniform",
+  honest:"candid", favourable:"advantageous", expensive:"high-priced",
+  repair:"mend", maintenance:"servicing", equity:"impartiality",
+  explicit:"unequivocal", evaluate:"judge", future:"prospects",
+  pressure:"demand", enthusiasm:"zeal", selective:"discriminating",
+  strengthen:"fortify", quality:"calibre", manageable:"feasible",
+  priority:"importance", resistance:"reluctance", magic:"miracle cure",
+  threat:"menace", harmful:"detrimental", unequal:"disproportionate",
+};
+
 function matchCase(src: string, rep: string): string {
   if (src === src.toUpperCase() && src.length > 1) return rep.toUpperCase();
   if (/^[A-Z]/.test(src)) return rep.charAt(0).toUpperCase() + rep.slice(1);
   return rep;
 }
-export function localRewrite(text: string): string {
+/** Re-inflect a single-word replacement to match the source form. */
+function inflect(rep: string, form: "plural" | "past" | "ing" | "ly" | "er" | "est"): string {
+  if (rep.includes(" ")) return rep;
+  if (form === "plural") return /(s|x|z|ch|sh)$/.test(rep) ? rep + "es" : /[^aeiou]y$/.test(rep) ? rep.slice(0, -1) + "ies" : rep + "s";
+  if (form === "past") {
+    const irr: Record<string,string> = { spend:"spent", teach:"taught", bring:"brought", think:"thought", buy:"bought", catch:"caught", seek:"sought", build:"built", keep:"kept", leave:"left", feel:"felt", find:"found", give:"gave", take:"took", make:"made", come:"came", become:"became", begin:"began", choose:"chose", write:"wrote", speak:"spoke", break:"broke", grow:"grew", know:"knew", lead:"led", meet:"met", pay:"paid", say:"said", sell:"sold", send:"sent", sit:"sat", stand:"stood", tell:"told", win:"won", lose:"lost", hold:"held", hear:"heard", read:"read", run:"ran", set:"set", put:"put", cut:"cut", draw:"drew", drive:"drove", fall:"fell", forget:"forgot", get:"got", go:"went", have:"had", do:"did", see:"saw", rise:"rose", wear:"wore", show:"showed", understand:"understood", mean:"meant", deal:"dealt", arise:"arose", bear:"bore", beat:"beat", bite:"bit", blow:"blew", hide:"hid", lay:"laid", lie:"lay", ride:"rode", ring:"rang", shake:"shook", sing:"sang", sink:"sank", steal:"stole", swim:"swam", tear:"tore", throw:"threw", wake:"woke" };
+    if (irr[rep]) return irr[rep];
+    return /e$/.test(rep) ? rep + "d" : /[^aeiou]y$/.test(rep) ? rep.slice(0, -1) + "ied" : rep + "ed";
+  }
+  if (form === "ing") return /[^aeiou]e$/.test(rep) ? rep.slice(0, -1) + "ing" : rep + "ing";
+  if (form === "ly") return /[^aeiou]y$/.test(rep) ? rep.slice(0, -1) + "ily" : rep + "ly";
+  if (form === "er") return /e$/.test(rep) ? rep + "r" : /[^aeiou]y$/.test(rep) ? rep.slice(0, -1) + "ier" : rep + "er";
+  return /e$/.test(rep) ? rep + "st" : /[^aeiou]y$/.test(rep) ? rep.slice(0, -1) + "iest" : rep + "est";
+}
+
+/** Synonym lookup with morphology: studies->investigations, improving->
+ *  enhancing, quickly->swiftly via base-form lookup. Round >= 2 prefers
+ *  ALT choices so a re-rewrite from the original actually differs. */
+function synonymFor(word: string, round: number): string | null {
+  const lower = word.toLowerCase();
+  const maps = round >= 2 ? [ALT_SYNONYMS, LOCAL_SYNONYMS] : [LOCAL_SYNONYMS];
+  for (const m of maps) if (m[lower]) return m[lower];
+  const tries: [RegExp, string[], "plural" | "past" | "ing" | "ly" | "er" | "est"][] = [
+    [/ies$/, ["y"], "plural"],
+    [/ing$/, ["", "e"], "ing"],
+    [/ied$/, ["y"], "past"],
+    [/ed$/, ["", "e"], "past"],
+    [/es$/, ["", "e"], "plural"],
+    [/s$/, [""], "plural"],
+    [/ily$/, ["y"], "ly"],
+    [/ly$/, [""], "ly"],
+    [/iest$/, ["y"], "est"],
+    [/est$/, ["", "e"], "est"],
+    [/ier$/, ["y"], "er"],
+    [/er$/, ["", "e"], "er"],
+  ];
+  for (const [re, suffixes, form] of tries) {
+    if (!re.test(lower) || lower.length < 5) continue;
+    const stem = lower.replace(re, "");
+    if (stem.length < 3) continue;
+    for (const suf of suffixes) {
+      const base = stem + suf;
+      for (const m of maps) {
+        const rep = m[base];
+        if (rep && !rep.includes(" ")) return inflect(rep, form);
+      }
+    }
+  }
+  return null;
+}
+
+export function localRewrite(text: string, round = 1): string {
   const protectedParts: string[] = [];
   let work = text.replace(/\([^)]*\d{4}[^)]*\)|\b\d+(?:[.,]\d+)?%?\b/g, (m) => {
     protectedParts.push(m); return `\u0001${protectedParts.length - 1}\u0001`;
@@ -773,8 +1138,11 @@ export function localRewrite(text: string): string {
     const t = line.trim();
     // Heading / title lines stay verbatim (structure, not prose).
     if (/^#{1,6}\s/.test(t) || (wordCount(t) <= 8 && t && !/[.!?]$/.test(t) && !t.includes(". "))) return line;
+    // Reference-list lines (Author, X. (year) Title...) stay verbatim:
+    // rewriting them corrupts citations.
+    if (/^[A-Z][A-Za-z'-]+,\s+[A-Z]\.\s/.test(t) || /\(\d{4}\)\s+[A-Z]/.test(t) && wordCount(t) > 8 && /^[A-Z][A-Za-z'-]+,/.test(t)) return line;
     return line.replace(/[A-Za-z][A-Za-z'-]*/g, (w) => {
-      const rep = LOCAL_SYNONYMS[w.toLowerCase()];
+      const rep = synonymFor(w, round);
       return rep ? matchCase(w, rep) : w;
     });
   }).join("\n");
@@ -863,6 +1231,7 @@ const STRONG_PHRASES: [RegExp, string][] = [
   [/\bsimilar to\b/gi, "much like"],
   [/\bdifferent from\b/gi, "unlike"],
   [/\bthe same as\b/gi, "identical to"],
+  [/\bfar more than\b/gi, "much more than"],
   [/\bmore than\b/gi, "over"],
   [/\bless than\b/gi, "under"],
   [/\bat least\b/gi, "no fewer than"],
@@ -878,9 +1247,36 @@ const STRONG_PHRASES: [RegExp, string][] = [
   [/\bin recent years\b/gi, "in the last few years"],
   [/\battracted considerable attention\b/gi, "drawn a great deal of interest"],
   [/\battracted attention\b/gi, "drawn interest"],
+  [/\bsecondary schools\b/gi, "high schools"],
+  [/\bprimary schools\b/gi, "elementary schools"],
+  [/\blabour market\b/gi, "job market"],
+  [/\blabor market\b/gi, "job market"],
+  [/\bdrawing on\b/gi, "building on"],
+  [/\bdraws on\b/gi, "builds on"],
+  [/\bfinally\b/gi, "in the end"],
+  [/\blastly\b/gi, "in the end"],
+  [/\bfirstly\b/gi, "first"],
+  [/\bsecondly\b/gi, "second"],
+  [/\bincreasingly important\b/gi, "more and more central"],
 ];
 function reorderClauses(sentence: string): string {
-  const s = sentence.trim();
+  let s = sentence.trim();
+  // Long sentence splits that keep grammar: ", which VERB" -> ". This VERB",
+  // " because A" -> ". This is because A", ", so B" -> ". So B".
+  if (wordCount(s) >= 24) {
+    let mm = s.match(/^(.+?),\s+which\s+(.+?)([.!?])$/i);
+    if (mm && wordCount(mm[1]) >= 8 && /^(is|are|was|were|has|have|had|can|could|will|would|means|suggests|shows|indicates|leads|helps|makes|allows|requires|involves|depends|remains|seems)\b/i.test(mm[2])) {
+      return `${mm[1]}. This ${mm[2]}${mm[3]}`;
+    }
+    mm = s.match(/^(.+?)\s+because\s+(.+?)([.!?])$/i);
+    if (mm && wordCount(mm[1]) >= 10 && wordCount(mm[2]) >= 6 && !/^because/i.test(s)) {
+      return `${mm[1]}. This is because ${mm[2]}${mm[3]}`;
+    }
+    mm = s.match(/^(.+?),\s+so\s+(.+?)([.!?])$/i);
+    if (mm && wordCount(mm[1]) >= 10 && wordCount(mm[2]) >= 6) {
+      return `${mm[1]}. So ${mm[2]}${mm[3]}`;
+    }
+  }
   // "Although/While/When/If A, B." -> "B, although A."
   let m = s.match(/^(Although|Though|While|When|If|Since)\s+(.+?),\s+(.+?)([.!?])$/i);
   if (m && wordCount(m[2]) >= 3 && wordCount(m[3]) >= 4 && !/;/.test(s)) {
@@ -905,15 +1301,50 @@ function reorderClauses(sentence: string): string {
   }
   return s;
 }
-export function strongLocalRewrite(text: string): string {
+/** Round >= 2 sentence transforms: front a trailing prepositional phrase,
+ *  split ", which" clauses, turn "It is ADJ to VERB" around. Each keeps
+ *  the same facts; together they break verbatim 4-word runs that synonym
+ *  swaps alone leave behind. */
+function transformSentenceRound2(sentence: string): string {
+  let s = reorderClauses(sentence);
+  // "B, which A." -> "B. This A." (only when A starts with a verb)
+  let m = s.match(/^(.+?),\s+which\s+(.+?)([.!?])$/i);
+  if (m && wordCount(m[1]) >= 6 && /^(is|are|was|were|has|have|had|can|could|will|would|means|suggests|shows|indicates|leads|helps|makes|allows|requires|involves|depends|remains|seems)\b/i.test(m[2])) {
+    s = `${m[1]}. This ${m[2]}${m[3]}`;
+    return s;
+  }
+  // Front trailing PP: "Students learn better in rural schools." ->
+  // "In rural schools, students learn better." Guarded: PP at end, main
+  // clause >= 5 words, PP 2-6 words, no citation/comma inside PP.
+  m = s.match(/^(.+?)\s+(in|on|at|during|within|across|throughout|among|between)\s+((?:the|a|an|these|those|many|most|some|their|its)\s+[A-Za-z][^,.!?]{2,40}?)([.!?])$/i);
+  if (m && wordCount(m[1]) >= 5 && wordCount(m[3]) >= 1 && wordCount(m[3]) <= 5 && !/\d/.test(m[3])
+      && !/^(however|but|therefore|moreover|furthermore|nevertheless|consequently|although|while|when|if|since|because)\b/i.test(m[1])
+      && !/,\s+(but|and|although|while|which)\b/i.test(m[1])) {
+    const main = /^[A-Z][a-z]+\s/.test(m[1]) && !/^I\s/.test(m[1])
+      ? m[1].charAt(0).toLowerCase() + m[1].slice(1) : m[1];
+    const prep = m[2].charAt(0).toUpperCase() + m[2].slice(1).toLowerCase();
+    return `${prep} ${m[3]}, ${main}${m[4]}`;
+  }
+  // "It is important to VERB X" -> "VERBing X matters"
+  m = s.match(/^It is (important|essential|necessary|vital|crucial) to ([a-z]+) (.+?)([.!?])$/i);
+  if (m) {
+    const gerund = /[^aeiou]e$/.test(m[2]) ? m[2].slice(0, -1) + "ing" : m[2] + "ing";
+    return `${gerund.charAt(0).toUpperCase() + gerund.slice(1)} ${m[3]} matters${m[4]}`;
+  }
+  return s;
+}
+
+export function strongLocalRewrite(text: string, round = 1): string {
   let work = text.split(/\n\s*\n/).map((para) => {
     const t = para.trim();
     if (/^#{1,6}\s/.test(t) || (wordCount(t) <= 8 && t && !/[.!?]$/.test(t))) return para;
-    return sentences(para).map(reorderClauses).join(" ");
+    if (/^[A-Z][A-Za-z'-]+,\s+[A-Z]\.\s/.test(t)) return para; // references
+    const fn = round >= 2 ? transformSentenceRound2 : reorderClauses;
+    return sentences(para).map(fn).join(" ");
   }).join("\n\n");
   for (const [re, rep] of STRONG_PHRASES) work = work.replace(re, rep);
   work = work.replace(/(^|[.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase());
-  const rewritten = localRewrite(work);
+  const rewritten = localRewrite(work, round);
   return repairDegenerate(aggressiveRhythm(rewritten));
 }
 

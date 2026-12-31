@@ -183,40 +183,52 @@ async function rewriteSinglePass(
   return { text: outputs.join("\n\n"), aiSections, localSections, total: sections.length, stopped: signal.aborted || Date.now() > deadline, sections, outputs };
 }
 
-/** Targeted second pass: ONLY sections still failing thresholds get an
- *  instant strong local rewrite (clause reorder + phrase/synonym swaps +
- *  rhythm). Candidate accepted only if composite improves and numbers/
- *  citations survive. No full-document loop, no provider wait. */
-function targetedSecondPass(sections: string[], outputs: string[]): { outputs: string[]; redone: number } {
-  const composite = (orig: string, out: string) => {
-    const e = ensembleDetect(out);
-    return localSimilarity(orig, out).similarity * 0.9 + phraseSimilarity(orig, out) * 0.8 + e.avgAi * 1.1 + e.worstAi * 0.25;
-  };
+/** Targeted second pass: ONLY sections still failing thresholds get
+ *  re-rewritten FROM THE ORIGINAL with variant rounds (2, then 3).
+ *  Bug fixed 31 Dec: candidates used to be strongLocalRewrite(cur) and
+ *  strongLocalRewrite(orig) — the first reverses synonyms (similarity
+ *  goes UP), the second is identical to the first-pass output, so the
+ *  composite never improved and redone was always 0 on local sections.
+ *  Variant rounds use different synonym choices + sentence transforms.
+ *  Accept when similarity+phrase improves materially and AI does not
+ *  get much worse; numbers/citations must survive. Instant, local. */
+function targetedSecondPass(sections: string[], outputs: string[]): { outputs: string[]; redone: number; attempted: number } {
+  const metrics = (orig: string, out: string) => ({
+    sim: localSimilarity(orig, out).similarity,
+    phrase: phraseSimilarity(orig, out),
+    ai: ensembleDetect(out).avgAi,
+  });
   const preserves = (orig: string, out: string) => {
     const nums = orig.match(/\d+(?:\.\d+)?%?/g) || [];
     const cites = orig.match(/\([^)]*\d{4}[^)]*\)/g) || [];
     const ratio = wordCount(out) / Math.max(1, wordCount(orig));
-    return ratio >= 0.82 && ratio <= 1.18 && nums.every((n) => out.includes(n)) && cites.every((c) => out.includes(c));
+    // Narrative citations "Twenge (2019)" may become "(Twenge, 2019)":
+    // require the year, not the exact bracket string.
+    return ratio >= 0.8 && ratio <= 1.22 && nums.every((n) => out.includes(n))
+      && cites.every((c) => out.includes(c) || out.includes(c.match(/\d{4}/)?.[0] ?? c));
   };
-  let redone = 0;
+  let redone = 0; let attempted = 0;
   const result = outputs.map((cur, i) => {
     const orig = sections[i];
     if (!cur || wordCount(orig) < 40) return cur;
-    const sim = localSimilarity(orig, cur).similarity;
-    const phrase = phraseSimilarity(orig, cur);
-    const ai = ensembleDetect(cur).avgAi;
-    if (sim < 65 && phrase < 20 && ai < 18) return cur;
-    const curScore = composite(orig, cur);
-    let best = cur; let bestScore = curScore;
-    for (const cand of [strongLocalRewrite(cur), strongLocalRewrite(orig)]) {
-      if (!preserves(orig, cand)) continue;
-      const sc = composite(orig, cand);
-      if (sc < bestScore - 3) { best = cand; bestScore = sc; }
+    let best = cur; let bm = metrics(orig, cur);
+    // Reference-list sections stay verbatim by design; never target them.
+    const refLines = orig.split("\n").filter((l) => /^[A-Z][A-Za-z'-]+,\s+[A-Z]\.\s/.test(l.trim())).length;
+    if (refLines >= 3) return cur;
+    if (bm.sim < 65 && bm.phrase < 15) return cur;
+    attempted++;
+    for (const round of [2, 3]) {
+      if (bm.sim < 65 && bm.phrase < 15) break;
+      const cand = strongLocalRewrite(orig, round);
+      if (cand === best || !preserves(orig, cand)) continue;
+      const cm = metrics(orig, cand);
+      const gain = (bm.sim + bm.phrase) - (cm.sim + cm.phrase);
+      if (gain >= 2 && cm.ai <= bm.ai + 10) { best = cand; bm = cm; }
     }
     if (best !== cur) redone++;
     return best;
   });
-  return { outputs: result, redone };
+  return { outputs: result, redone, attempted };
 }
 
 function fixesFromMatches(
@@ -343,7 +355,7 @@ export default function AllInOnePage() {
       const sim0 = localSimilarity(original, finalText);
       updateStep(2, "done", `${wordCount(finalText)} words rewritten in one pass`);
       updateStep(3, rw.localSections > 0 ? "failed" : "done",
-        `${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time), ${targeted.redone} targeted second-pass — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
+        `${rw.total} sections: ${rw.aiSections} AI-rewritten, ${rw.localSections} local rewrite (AI quota/time), ${targeted.redone}/${targeted.attempted} targeted second-pass — none kept original · word similarity ${sim0.similarity}% · phrase overlap ${phraseSimilarity(original, finalText)}%${stopped ? " · stopped/time cap — partial result below" : ""}`);
 
       // Step 5: grammar auto-fix, verified by actual diff.
       updateStep(4, "running");
