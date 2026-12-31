@@ -1351,6 +1351,23 @@ function transformSentenceRound2(sentence: string): string {
   return s;
 }
 
+/** Break uniform mega-paragraphs into uneven ones. Real student writing
+ *  rarely has every paragraph at ~270 words; that uniformity is itself a
+ *  strong template signal. Headings/references untouched, no words lost. */
+export function varyParagraphs(text: string): string {
+  const ratios = [0.38, 0.62, 0.45, 0.7, 0.33, 0.55];
+  let n = 0;
+  return text.split(/\n\s*\n/).flatMap((para) => {
+    const t = para.trim();
+    if (!t || /^#{1,6}\s/.test(t) || (wordCount(t) <= 8 && !/[.!?]$/.test(t))) return [para];
+    if (/^[A-Z][A-Za-z'-]+,\s+[A-Z]\.\s/.test(t)) return [para]; // references
+    const sents = sentences(para);
+    if (wordCount(para) < 170 || sents.length < 6) return [para];
+    const cut = Math.max(2, Math.min(sents.length - 2, Math.round(sents.length * ratios[n++ % ratios.length])));
+    return [sents.slice(0, cut).join(" "), sents.slice(cut).join(" ")];
+  }).join("\n\n");
+}
+
 export function strongLocalRewrite(text: string, round = 1): string {
   let work = text.split(/\n\s*\n/).map((para) => {
     const t = para.trim();
@@ -1362,7 +1379,7 @@ export function strongLocalRewrite(text: string, round = 1): string {
   for (const [re, rep] of STRONG_PHRASES) work = work.replace(re, rep);
   work = work.replace(/(^|[.!?]\s+)([a-z])/g, (_m, pre, c) => pre + c.toUpperCase());
   const rewritten = localRewrite(work, round);
-  return repairDegenerate(aggressiveRhythm(rewritten));
+  return varyParagraphs(repairDegenerate(aggressiveRhythm(rewritten)));
 }
 
 /** 4-word phrase overlap (Dice %) — catches near-verbatim copying that
