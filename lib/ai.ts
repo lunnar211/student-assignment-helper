@@ -251,7 +251,7 @@ export async function generateText(
   const hit=promptCache.get(ck); if(hit&&Date.now()-hit.at<600000) return {text:hit.text,provider:hit.provider};
   const out=await Promise.race([
     generateTextInner(prompt, opts),
-    sleep(15000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
+    sleep(12000).then(() => ({ text: FALLBACK_TEXT, provider: "fallback" as AIProvider })),
   ]);
   if(out.provider!=="fallback"){ if(promptCache.size>200)promptCache.clear(); promptCache.set(ck,{...out,at:Date.now()}); }
   return out;
@@ -378,7 +378,7 @@ export async function pingProviders(){
   const tests:[string,string,string|undefined,string][]=[
     ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"openai/gpt-oss-20b"],
     ["openrouter","https://openrouter.ai/api/v1/chat/completions",process.env.OPENROUTER_API_KEY,"openrouter/free"],
-    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct"],
+    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,"qwen/qwen3-next-80b-a3b-instruct"],
     ["huggingface","https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct"],
   ];
   const out:Record<string,unknown>={};
