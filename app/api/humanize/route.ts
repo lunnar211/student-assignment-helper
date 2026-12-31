@@ -46,18 +46,18 @@ async function humanizeChunk(chunk:string,tone:string,seed:number,feedback="",be
     if(good.length) return good.sort((a,b)=>scoreCandidate(a.text,chunk).total-scoreCandidate(b.text,chunk).total)[0];
   }
   const attempts=1;
-  let bestInvalid:{text:string;provider:string;total:number}|null=null;
+  let bestInvalid:{text:string;provider:string;total:number}|null=null; let sawFallback=false;
   for(let attempt=0;attempt<attempts;attempt++){
     const prompt=PROMPTS[(seed+attempt)%PROMPTS.length](tone)+chunk+feedback;
     const {text,provider}=await generateText(prompt,{maxTokens:Math.min(1500,Math.max(500,Math.ceil(words*1.9)+250)),temperature:0.95+attempt*0.07,rotate:seed+attempt});
-    if(provider==="fallback")continue;
+    if(provider==="fallback"){sawFallback=true;continue;}
     const cleaned=repairDegenerate(humanRhythm(scrubCliches(text)));
     if(validChunk(cleaned,chunk))return{text:cleaned,provider,ok:true,failed:0};
     const tot=scoreCandidate(cleaned,chunk).total;
     if(cleaned.trim()&&similarity(chunk,cleaned).similarity>=40&&wordCount(cleaned)/Math.max(1,wordCount(chunk))>=0.65&&wordCount(cleaned)/Math.max(1,wordCount(chunk))<=1.5&&!/CITATION\d/i.test(cleaned)&&(!bestInvalid||tot<bestInvalid.total))bestInvalid={text:cleaned,provider,total:tot};
   }
   // Failed section: retry in smaller chunks instead of keeping original.
-  if(words>260){
+  if(words>260&&!sawFallback){ // quota-out: splitting just re-burns provider timeouts
     const parts=splitIntoChunks(chunk,Math.max(90,Math.ceil(words/2)));
     if(parts.length>1){
       const rs=await Promise.all(parts.map((p,i)=>humanizeChunk(p,tone,seed+i+3,feedback)));

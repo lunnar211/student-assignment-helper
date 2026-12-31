@@ -179,7 +179,7 @@ async function rewriteSinglePass(
       onProgress(done, sections.length, aiSections, localSections);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(8, sections.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(12, sections.length) }, () => worker()));
   return { text: outputs.join("\n\n"), aiSections, localSections, total: sections.length, stopped: signal.aborted || Date.now() > deadline, sections, outputs };
 }
 

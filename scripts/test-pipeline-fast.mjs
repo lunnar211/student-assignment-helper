@@ -16,7 +16,7 @@ console.log("pipeline-fast structural tests passed");
 assert(client.includes("targetedSecondPass"), "targeted second pass present");
 assert(client.includes("strongLocalRewrite"), "strong local rewrite used");
 assert(client.includes("words <= 2000 ? 45000 : 60000"), "60s cap for long docs");
-assert(client.includes("Math.min(8, sections.length)"), "8 parallel sections");
+assert(client.includes("Math.min(12, sections.length)"), "12 parallel sections");
 const text = readFileSync("lib/text.ts", "utf8");
 assert(text.includes("export function strongLocalRewrite"), "strongLocalRewrite exported");
 assert(text.includes("reorderClauses"), "clause reordering present");
