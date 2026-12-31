@@ -1,4 +1,5 @@
-import { aggressiveRhythm, phraseSimilarity, repairDegenerate, similarity, strongLocalRewrite, wordCount } from "./text";
+import { aggressiveRhythm, diversifyStarters, humanRhythm, phraseSimilarity, repairDegenerate, scrubCliches, similarity, strongLocalRewrite, varyParagraphs, wordCount } from "./text";
+import { burstiness, flagSentences } from "./humanize-engine";
 import { ensembleDetect } from "./detectors";
 
 /**
@@ -15,10 +16,10 @@ export const TARGET_SIM = 62;
 export const TARGET_PHRASE = 15;
 export const TARGET_AI = 18;
 
-export interface SectionMetrics { sim: number; phrase: number; ai: number; worst: number }
+export interface SectionMetrics { sim: number; phrase: number; ai: number; worst: number; burst: number; flags: number }
 export function sectionMetrics(orig: string, out: string): SectionMetrics {
   const e = ensembleDetect(out);
-  return { sim: similarity(orig, out).similarity, phrase: phraseSimilarity(orig, out), ai: e.avgAi, worst: e.worstAi };
+  return { sim: similarity(orig, out).similarity, phrase: phraseSimilarity(orig, out), ai: e.avgAi, worst: e.worstAi, burst: burstiness(out), flags: flagSentences(out, 10000).length };
 }
 export function docMetrics(orig: string, out: string): SectionMetrics {
   return sectionMetrics(orig, out);
@@ -29,7 +30,11 @@ export function passes(m: SectionMetrics): boolean {
 /** Lower is better. AI above target weighs most — that is the failing
  *  signal users see; phrase overlap next, then word similarity. */
 export function composite(m: SectionMetrics): number {
-  return m.sim + m.phrase * 1.2 + Math.max(0, m.ai - TARGET_AI) * 1.6 + m.ai * 0.4 + Math.max(0, m.worst - 50) * 0.2;
+  // Natural-voice terms: flat rhythm (burstiness <0.55) and flagged
+  // stock/passive/generic sentences count against a candidate even when
+  // the detector average looks fine — quality, not just score-chasing.
+  return m.sim + m.phrase * 1.2 + Math.max(0, m.ai - TARGET_AI) * 1.6 + m.ai * 0.4 + Math.max(0, m.worst - 50) * 0.2
+    + Math.max(0, 0.55 - m.burst) * 18 + Math.min(m.flags, 12) * 0.7;
 }
 function preserves(orig: string, out: string): boolean {
   const nums = orig.match(/\d+(?:\.\d+)?%?/g) || [];
@@ -115,6 +120,9 @@ export async function targetedLoop(
           aggressiveRhythm(strongLocalRewrite(orig, r + 1)),
           aggressiveRhythm(best),
           strongLocalRewrite(strongLocalRewrite(orig, r), r + 2),
+          scrubCliches(diversifyStarters(humanRhythm(strongLocalRewrite(orig, r + 4)))),
+          varyParagraphs(aggressiveRhythm(scrubCliches(best))),
+          diversifyStarters(strongLocalRewrite(best, r + 5)),
         ];
         if (opts.aiRewrite && Date.now() < deadline - 4000) {
           try {
