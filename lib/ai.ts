@@ -176,14 +176,14 @@ async function tryOpenRouter(
 async function tryOpenAICompat(url:string,key:string|undefined,model:string,prompt:string,maxTokens:number,temperature:number):Promise<string|null>{
   if(!key) return null;
   try{ const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${key}`},
-    body:JSON.stringify({model,messages:[{role:"system",content:SYSTEM_PROMPT},{role:"user",content:prompt}],temperature,max_tokens:maxTokens,reasoning_effort:"low"}),
+    body:JSON.stringify({model,messages:[{role:"system",content:SYSTEM_PROMPT},{role:"user",content:prompt}],temperature,max_tokens:maxTokens}),
     signal:AbortSignal.timeout(9000)});
     if(!res.ok) return null;
     const d=await res.json() as {choices?:{message?:{content?:string}}[]};
     return d.choices?.[0]?.message?.content?.trim()||null;
   }catch{return null;}
 }
-const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",p,m,t);
+const tryNvidia=(p:string,m:number,t:number)=>tryOpenAICompat("https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct",p,m,t);
 const tryHuggingFace=(p:string,m:number,t:number)=>tryOpenAICompat("https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN??process.env.HUGGINGFACE_API_KEY,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct",p,m,t);
 const tryMiniCPM=(p:string,m:number,t:number)=>tryOpenAICompat(process.env.MINICPM_API_URL??"https://api.modelbest.ai/v1/chat/completions",process.env.MINICPM_API_KEY,process.env.MINICPM_MODEL??"MiniCPM-o-5_5",p,m,t);
 const tryXAI=(p:string,m:number,t:number)=>tryOpenAICompat("https://api.x.ai/v1/chat/completions",process.env.XAI_API_KEY,process.env.XAI_MODEL??"grok-4.3",p,m,t);
@@ -376,9 +376,9 @@ export function providerStatus(){return {configured:configuredProviders(),chain:
 /** Safe diagnostics: status codes only, never key values. */
 export async function pingProviders(){
   const tests:[string,string,string|undefined,string][]=[
-    ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"openai/gpt-oss-120b"],
+    ["groq","https://api.groq.com/openai/v1/chat/completions",process.env.GROQ_API_KEY,"llama-3.3-70b-versatile"],
     ["openrouter","https://openrouter.ai/api/v1/chat/completions",process.env.OPENROUTER_API_KEY,"openrouter/free"],
-    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"],
+    ["nvidia","https://integrate.api.nvidia.com/v1/chat/completions",process.env.NVIDIA_API_KEY,process.env.NVIDIA_MODEL??"meta/llama-3.3-70b-instruct"],
     ["huggingface","https://router.huggingface.co/v1/chat/completions",process.env.HF_TOKEN,process.env.HF_MODEL??"meta-llama/Llama-3.3-70B-Instruct"],
   ];
   const out:Record<string,unknown>={};
